@@ -17,6 +17,7 @@ mod ui;
 mod update;
 mod web;
 mod workspace_cache;
+mod windows_cli;
 
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
@@ -34,7 +35,7 @@ use session::SessionManager;
 use shell::BatchJob;
 
 #[derive(Parser)]
-#[command(name = "fastsh", version, about = "Fast native Windows 11 command runner & MCP server")]
+#[command(name = "fastsh", version = concat!(env!("CARGO_PKG_VERSION"), "+windows-cmd.1"), about = "Fast native Windows 11 command runner & MCP server")]
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,
@@ -804,7 +805,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(windows_cli::argv(std::env::args_os().collect())?);
     if let Some(Commands::Hook { host }) = cli.command {
         let out = install::run_hook_infallible(&host);
         let mut stdout = std::io::stdout().lock();
@@ -910,7 +911,7 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
                 cwd.clone()
             };
             let mut out = shell::run_cli_command_with_root(
-                &cmd,
+                windows_cli::standalone(&cmd),
                 effective_cwd.as_deref(),
                 timeout_ms,
                 resolved_root.as_deref(),
@@ -1010,6 +1011,11 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
             }
             if jobs.is_empty() {
                 anyhow::bail!("no batch jobs provided");
+            }
+            for job in &mut jobs {
+                if windows_cli::standalone(&job.cmd) != job.cmd {
+                    job.cmd = "pwd".into();
+                }
             }
             if resolved_root.is_some() {
                 let proc_cwd = std::env::current_dir()?;
