@@ -279,19 +279,21 @@ pub(super) const LS_FLAGS: &[FlagSpec] = &[
 
 pub(super) struct LsCommand {
     pub ctx: ExecCtx,
+    pub dir: bool,
 }
 
 impl ShellCommand for LsCommand {
     fn execute(&self, context: ShellCommandContext) -> LocalBoxFuture<'static, ExecuteResult> {
         self.ctx.stats.used_builtin.store(true, Ordering::Relaxed);
         let ctx = self.ctx.clone();
+        let dir = self.dir;
         async move {
             let args = arg_strings(&context.args);
             let cwd = context.state.cwd().clone();
             let mut stdout = context.stdout;
             let mut stderr = context.stderr;
 
-            let code = tokio::task::spawn_blocking(move || match run_ls_sync(&args, &cwd, &ctx) {
+            let code = tokio::task::spawn_blocking(move || match run_ls_sync(&args, &cwd, &ctx, dir) {
                 Ok((code, out, err)) => {
                     if !out.is_empty() {
                         let _ = stdout.write_all(out.as_bytes());
@@ -302,7 +304,8 @@ impl ShellCommand for LsCommand {
                     code
                 }
                 Err(e) => {
-                    let _ = stderr.write_line(&format!("ls: {e}"));
+                    let name = if dir { "dir" } else { "ls" };
+                    let _ = stderr.write_line(&format!("{name}: {e}"));
                     if e.starts_with("[blocked by --root") { 1 } else { 2 }
                 }
             })
@@ -316,6 +319,7 @@ impl ShellCommand for LsCommand {
 
 #[derive(Default, Clone, Copy)]
 struct LsOpts {
+    bare: bool,
     all: bool,
     almost_all: bool,
     long: bool,
@@ -332,7 +336,34 @@ pub(super) fn run_ls_sync(
     args: &[String],
     cwd: &Path,
     ctx: &ExecCtx,
+    dir: bool,
 ) -> Result<(i32, String, String), String> {
+    let (opts, targets) = if dir { dir_options(args)? } else { ls_options(args)? };
+    list_targets(opts, targets, cwd, ctx)
+}
+
+fn dir_options(args: &[String]) -> Result<(LsOpts, Vec<String>), String> {
+    let mut opts = LsOpts { long: true, ..Default::default() };
+    let mut targets = Vec::new();
+    for arg in args {
+        match arg.to_ascii_lowercase().as_str() {
+            "/a" => opts.almost_all = true,
+            "/b" => {
+                opts.bare = true;
+                opts.long = false;
+            }
+            "/s" => opts.recursive = true,
+            "/-c" => {} // Long listings already use ungrouped byte counts.
+            s if s.starts_with('/') && !s[1..].contains(['/', '\\']) => {
+                return Err(format!("unsupported switch: {arg}"));
+            }
+            _ => targets.push(arg.clone()),
+        }
+    }
+    Ok((opts, targets))
+}
+
+fn ls_options(args: &[String]) -> Result<(LsOpts, Vec<String>), String> {
     let parsed = PosixArgParser::parse("ls", LS_FLAGS, args, ParseOptions::default())
         .map_err(|e| e.strip_prefix("ls: ").unwrap_or(&e).to_string())?;
     // Honor POSIX last-flag-wins between `-l` and `-1` when both appear on the command line.
@@ -357,6 +388,7 @@ pub(super) fn run_ls_sync(
         long = last_is_long;
     }
     let opts = LsOpts {
+        bare: false,
         all: parsed.has("all"),
         almost_all: parsed.has("almost_all"),
         long,
@@ -368,7 +400,15 @@ pub(super) fn run_ls_sync(
         dir_only: parsed.has("dir_only"),
         classify: parsed.has("classify"),
     };
-    let mut targets = parsed.into_positionals();
+    Ok((opts, parsed.into_positionals()))
+}
+
+fn list_targets(
+    opts: LsOpts,
+    mut targets: Vec<String>,
+    cwd: &Path,
+    ctx: &ExecCtx,
+) -> Result<(i32, String, String), String> {
     if targets.is_empty() {
         targets.push(".".to_string());
     }
@@ -413,15 +453,15 @@ pub(super) fn run_ls_sync(
     let fmt = LsFmt::new();
     if !files.is_empty() {
         sort_ls_entries(&mut files, opts);
-        for (name, _path, meta, is_sym) in &files {
-            format_ls_entry(&mut out, name, meta, *is_sym, opts, &fmt);
+        for (name, path, meta, is_sym) in &files {
+            format_ls_entry(&mut out, name, path, meta, *is_sym, opts, &fmt);
         }
     }
 
     let show_headers = targets.len() > 1 || opts.recursive;
     let mut visited: HashSet<PathBuf> = HashSet::new();
     for (idx, (display, dir_path)) in dirs.iter().enumerate() {
-        if !files.is_empty() || idx > 0 {
+        if !opts.bare && (!files.is_empty() || idx > 0) {
             out.push('\n');
         }
         list_dir_recursive(
@@ -487,7 +527,7 @@ fn list_dir_recursive(
             }
         }
     }
-    if show_header {
+    if show_header && !opts.bare {
         out.push_str(&format!("{display}:\n"));
     }
     let read_dir = match fs::read_dir(dir_path) {
@@ -534,7 +574,7 @@ fn list_dir_recursive(
     sort_ls_entries(&mut entries, opts);
     let mut subdirs = Vec::new();
     for (name, path, meta, is_sym) in &entries {
-        format_ls_entry(out, name, meta, *is_sym, opts, fmt);
+        format_ls_entry(out, name, path, meta, *is_sym, opts, fmt);
         if opts.recursive && meta.is_dir() && name != "." && name != ".." {
             // Never descend through junctions/symlinks (cycles, root escape),
             // and keep every recursed directory inside `--root`.
@@ -556,7 +596,9 @@ fn list_dir_recursive(
     }
 
     for (sub_disp, sub_path) in subdirs {
-        out.push('\n');
+        if !opts.bare {
+            out.push('\n');
+        }
         list_dir_recursive(
             out, err, exit_code, &sub_disp, &sub_path, opts, true, visited, ctx, fmt,
         );
@@ -617,11 +659,21 @@ fn ls_is_executable(name: &str, meta: &fs::Metadata) -> bool {
 fn format_ls_entry(
     out: &mut String,
     name: &str,
+    path: &Path,
     meta: &fs::Metadata,
     entry_is_sym: bool,
     opts: LsOpts,
     fmt: &LsFmt,
 ) {
+    if opts.bare {
+        if opts.recursive {
+            out.push_str(&path.to_string_lossy());
+        } else if let Some(base) = path.file_name() {
+            out.push_str(&base.to_string_lossy());
+        }
+        out.push('\n');
+        return;
+    }
     let is_sym = (opts.long || opts.classify) && entry_is_sym;
     let suffix = if opts.classify {
         if is_sym {

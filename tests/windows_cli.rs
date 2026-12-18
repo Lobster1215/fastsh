@@ -97,3 +97,93 @@ fn malformed_groups_do_not_run_fragments() {
         assert!(out.stdout.is_empty());
     }
 }
+
+#[cfg(windows)]
+fn launcher(tail: &str) -> Output {
+    use std::os::windows::process::CommandExt;
+    Command::new(env!("CARGO_BIN_EXE_fastsh"))
+        .raw_arg(tail)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("FASTSH_NO_METRICS", "1")
+        .env_remove("FASTSH_ROOT")
+        .output()
+        .unwrap()
+}
+
+#[cfg(windows)]
+#[test]
+fn escaped_launch_preserves_quotes_pipes_and_formats() {
+    let out = launcher(r#"run --quiet -- \"echo '名称·示例、甲  乙' | grep -E '^(名称|编号)'\""#);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().trim(),
+        "名称·示例、甲  乙"
+    );
+    let out = launcher(
+        r#"batch -- \"echo --format=%h:%s\" \"rg --files -g '*.toml'\" \"cd\" \"dir /b *.toml\""#,
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("--format=%h:%s") && text.contains("Cargo.toml"));
+    assert!(text.contains("=== [3] pwd") && !text.contains("=== [5]"));
+    assert_eq!(text.lines().filter(|line| *line == "Cargo.toml").count(), 2);
+}
+
+#[cfg(windows)]
+#[test]
+fn escaped_launch_rejects_ambiguous_commands_before_dispatch() {
+    for args in [
+        r#"batch -- \"echo BAD\" \"echo a && echo b\""#,
+        r#"batch -- \"echo BAD\" \"echo a |\""#,
+        r#"batch -- \"echo BAD\" \"echo 'unfinished\""#,
+        r#"batch -- \"echo BAD\" \"echo a || echo b\""#,
+        r#"batch -- \"echo BAD\" \"echo a > file\""#,
+        r#"batch -- \"echo BAD\" \"echo a; echo b\""#,
+    ] {
+        let out = launcher(args);
+        assert!(
+            !out.status.success() && out.stdout.is_empty(),
+            "{args} {out:?}"
+        );
+    }
+}
+
+#[test]
+fn dir_supports_bare_listing_and_recursion() {
+    let text = ok(&["run", "--quiet", "--", "dir /A /b"]);
+    assert!(text.lines().any(|line| line == "src"), "{text}");
+    assert!(text.lines().any(|line| line == ".gitignore"));
+    assert!(!text.lines().any(|line| line == "." || line == ".."));
+    assert_eq!(
+        ok(&["run", "--quiet", "--", "dir /b src/main.rs"]).trim(),
+        "main.rs"
+    );
+    let piped = ok(&["run", "--quiet", "--", "dir /b src | grep main.rs"]);
+    assert_eq!(piped.trim(), "main.rs");
+    let recursive = ok(&["run", "--quiet", "--", "dir /s /b src"]);
+    assert!(
+        recursive
+            .lines()
+            .any(|line| line.ends_with(r"\src\shell\exec.rs")),
+        "{recursive}"
+    );
+    assert!(
+        !run(&["run", "--quiet", "--", "dir /b missing-folder-1999"])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn dir_respects_root() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let out = Command::new(env!("CARGO_BIN_EXE_fastsh"))
+        .args(["run", "--quiet", "--", "dir /b .."])
+        .current_dir(&src)
+        .env("FASTSH_ROOT", &src)
+        .env("FASTSH_NO_METRICS", "1")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+}

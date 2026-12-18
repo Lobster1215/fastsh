@@ -39,6 +39,92 @@ fn groups(parts: &[&str]) -> anyhow::Result<Vec<String>> {
     Ok(result)
 }
 
+// Recover the spaces that argv discarded inside single-quoted patterns. Only
+// accept a complete sequence of launcher-escaped groups that matches argv.
+#[cfg(windows)]
+fn launcher_commands(parts: &[&str]) -> anyhow::Result<Option<Vec<String>>> {
+    use windows_sys::Win32::System::Environment::GetCommandLineW;
+    // SAFETY: Windows owns this process-lifetime, NUL-terminated UTF-16 string.
+    let raw = unsafe {
+        let ptr = GetCommandLineW();
+        if ptr.is_null() {
+            return Ok(None);
+        }
+        let mut len = 0;
+        while *ptr.add(len) != 0 {
+            len += 1;
+        }
+        String::from_utf16(std::slice::from_raw_parts(ptr, len))?
+    };
+    let Some((_, tail)) = raw.split_once(" -- ") else {
+        return Ok(None);
+    };
+    let mut tail = tail.trim_start_matches([' ', '\t']);
+    let marker = r#"\""#;
+    if !tail.starts_with(marker) {
+        return Ok(None);
+    }
+    let mut commands = Vec::new();
+    while !tail.is_empty() {
+        let (cmd, rest) = tail
+            .strip_prefix(marker)
+            .and_then(|s| s.split_once(marker))
+            .ok_or_else(|| anyhow::anyhow!(QUOTE_ERROR))?;
+        anyhow::ensure!(
+            rest.is_empty() || rest.starts_with([' ', '\t']),
+            QUOTE_ERROR
+        );
+        validate_launcher_command(cmd)?;
+        commands.push(cmd.to_owned());
+        tail = rest.trim_start_matches([' ', '\t']);
+    }
+    let reconstructed = commands
+        .iter()
+        .map(|s| format!("\"{s}\""))
+        .collect::<Vec<_>>();
+    anyhow::ensure!(
+        reconstructed
+            .iter()
+            .flat_map(|s| s.split_ascii_whitespace())
+            .eq(parts.iter().copied()),
+        QUOTE_ERROR
+    );
+    Ok(Some(commands))
+}
+
+// Accept literal patterns and simple pipelines. Keep ambiguous syntax out of
+// recovery, and validate every job before dispatching even the first one.
+#[cfg(windows)]
+fn validate_launcher_command(cmd: &str) -> anyhow::Result<()> {
+    let mut quoted = false;
+    let mut stage_start = 0;
+    for (i, c) in cmd.char_indices() {
+        match c {
+            '"' | '\r' | '\n' => anyhow::bail!(QUOTE_ERROR),
+            '\'' => {
+                anyhow::ensure!(!cmd[..i].ends_with('\\'), QUOTE_ERROR);
+                quoted = !quoted;
+            }
+            _ if quoted => {}
+            '|' => {
+                anyhow::ensure!(
+                    cmd[..i].ends_with([' ', '\t']) && cmd[i + 1..].starts_with([' ', '\t']),
+                    QUOTE_ERROR
+                );
+                anyhow::ensure!(!cmd[stage_start..i].trim().is_empty(), QUOTE_ERROR);
+                stage_start = i + 1;
+            }
+            ';' | '&' | '<' | '>' | '$' | '\x60' | '(' | ')' | '#' => anyhow::bail!(QUOTE_ERROR),
+            _ => {}
+        }
+    }
+    anyhow::ensure!(
+        !quoted && !cmd[stage_start..].trim().is_empty(),
+        QUOTE_ERROR
+    );
+    Ok(())
+}
+
 pub(super) fn argv(mut args: Vec<OsString>) -> anyhow::Result<Vec<OsString>> {
     let run = match args.get(1).and_then(|s| s.to_str()) {
         Some("run") => true,
@@ -49,13 +135,22 @@ pub(super) fn argv(mut args: Vec<OsString>) -> anyhow::Result<Vec<OsString>> {
         return Ok(args);
     };
     let tail = &args[pos + 1..];
-    if tail.len() < 2 {
+    if tail.is_empty() || (tail.len() == 1 && !tail[0].to_string_lossy().starts_with('"')) {
         return Ok(args);
     }
     let parts: Vec<_> = tail
         .iter()
         .map(|a| a.to_str().ok_or_else(|| anyhow::anyhow!(QUOTE_ERROR)))
         .collect::<anyhow::Result<_>>()?;
+    #[cfg(windows)]
+    if parts[0].starts_with('"') {
+        if let Some(commands) = launcher_commands(&parts)? {
+            anyhow::ensure!(!run || commands.len() == 1, QUOTE_ERROR);
+            args.truncate(pos + 1);
+            args.extend(commands.into_iter().map(OsString::from));
+            return Ok(args);
+        }
+    }
     let commands = if run && parts[0] == "git" {
         // An unquoted Git argv has already been tokenized. Keep literal paths
         // with spaces in one argument. Never reinterpret shell metacharacters.

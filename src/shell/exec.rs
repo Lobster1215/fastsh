@@ -411,19 +411,19 @@ fn d_find(
 }
 
 fn d_ls(
-    _n: &str,
+    name: &str,
     args: &[String],
     cwd: &Path,
     _env: &HashMap<OsString, OsString>,
     ctx: &ExecCtx,
     _stdin: Option<ShellPipeReader>,
 ) -> (i32, String, String) {
-    match run_ls_sync(args, cwd, ctx) {
+    match run_ls_sync(args, cwd, ctx, name.eq_ignore_ascii_case("dir")) {
         Ok((code, out, err)) => (code, out, err),
         Err(e) => (
             if e.starts_with("[blocked by --root") { 1 } else { 2 },
             String::new(),
-            format!("ls: {e}\n"),
+            format!("{name}: {e}\n"),
         ),
     }
 }
@@ -947,7 +947,8 @@ static BUILTIN_REGISTRY: &[BuiltinSpec] = &[
     BuiltinSpec::full("grep", Some(|c, _, _| Some(Rc::new(SearchCommand { is_rg: false, ctx: c.clone() }))), d_search, DirectTier::Fast, false, false),
     BuiltinSpec::full("fd", Some(|c, _, _| Some(Rc::new(FdCommand { ctx: c.clone() }))), d_fd, DirectTier::Fast, false, false),
     BuiltinSpec::full("find", Some(|c, _, _| Some(Rc::new(FindCommand { ctx: c.clone() }))), d_find, DirectTier::None, false, false),
-    BuiltinSpec::full("ls", Some(|c, _, _| Some(Rc::new(LsCommand { ctx: c.clone() }))), d_ls, DirectTier::Fast, false, false),
+    BuiltinSpec::full("ls", Some(|c, _, _| Some(Rc::new(LsCommand { ctx: c.clone(), dir: false }))), d_ls, DirectTier::Fast, false, false),
+    BuiltinSpec::full("dir", Some(|c, _, _| Some(Rc::new(LsCommand { ctx: c.clone(), dir: true }))), d_ls, DirectTier::Fast, false, false),
     BuiltinSpec::full("cat", Some(|c, _, _| Some(Rc::new(CatCommand { ctx: c.clone() }))), d_cat, DirectTier::Fast, false, false),
     BuiltinSpec::full("type", Some(|c, _, _| Some(Rc::new(CatCommand { ctx: c.clone() }))), d_cat, DirectTier::Fast, false, false),
     BuiltinSpec::full("head", Some(|c, _, _| Some(Rc::new(HeadCommand { ctx: c.clone() }))), d_head_tail, DirectTier::Fast, false, false),
