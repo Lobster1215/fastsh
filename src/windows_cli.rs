@@ -114,7 +114,9 @@ fn validate_launcher_command(cmd: &str) -> anyhow::Result<()> {
                 anyhow::ensure!(!cmd[stage_start..i].trim().is_empty(), QUOTE_ERROR);
                 stage_start = i + 1;
             }
-            ';' | '&' | '<' | '>' | '$' | '\x60' | '(' | ')' | '#' => anyhow::bail!(QUOTE_ERROR),
+            // A hash starts a comment only at the beginning of a shell word.
+            '#' if i == 0 || cmd[..i].ends_with(char::is_whitespace) => anyhow::bail!(QUOTE_ERROR),
+            ';' | '&' | '<' | '>' | '$' | '\x60' | '(' | ')' => anyhow::bail!(QUOTE_ERROR),
             _ => {}
         }
     }

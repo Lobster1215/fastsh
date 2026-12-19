@@ -2,7 +2,7 @@
 
 `windows-cmd` carries the Windows CLI changes. The fork's `main` tracks
 `QwinkleTee/fastsh`. The initial base is v1.5.0. Check `fastsh --version`
-for the `+windows-cmd.2` suffix. The upstream self-updater can replace this
+for the `+windows-cmd.3` suffix. The upstream self-updater can replace this
 build with an upstream binary.
 
 ## Examples in cmd.exe
@@ -29,6 +29,8 @@ fastsh.exe batch -- "dir /a /b src" "rg --files -g '*.toml' | head -5"
   against the argument list before restoring the groups. Single-quoted
   text retains its spacing. Put spaces around pipeline separators and
   single-quote search patterns to protect them from shell glob expansion.
+  A `#` inside a word such as `^###?` or `issue#42` stays literal. Recovery
+  rejects an unquoted `#` at the start of a word to avoid a shell comment.
   Recovery rejects nested double quotes, unquoted redirects, command chains
   and substitutions before dispatch. Use normal quoted commands for those.
   No command is retried. The parent shell still handles its own escaping.

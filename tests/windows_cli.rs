@@ -131,8 +131,25 @@ fn escaped_launch_preserves_quotes_pipes_and_formats() {
 
 #[cfg(windows)]
 #[test]
+fn escaped_launch_preserves_hash_inside_words() {
+    let out = launcher(r#"run --quiet -- \"echo '##topic' | rg ^###?topic\""#);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "##topic");
+    let out = launcher(r#"batch -- \"echo issue#42\" \"echo page.md#section\""#);
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.lines().any(|line| line == "issue#42"));
+    assert!(text.lines().any(|line| line == "page.md#section"));
+}
+
+#[cfg(windows)]
+#[test]
 fn escaped_launch_rejects_ambiguous_commands_before_dispatch() {
     for args in [
+        r##"batch -- \"echo BAD\" \"#comment\""##,
+        r#"batch -- \"echo BAD\" \"echo ok #comment\""#,
+        r#"batch -- \"echo BAD\" \"echo ok | #comment\""#,
+        r#"batch -- \"echo BAD\" \"echo a#b; echo c\""#,
         r#"batch -- \"echo BAD\" \"echo a && echo b\""#,
         r#"batch -- \"echo BAD\" \"echo a |\""#,
         r#"batch -- \"echo BAD\" \"echo 'unfinished\""#,
