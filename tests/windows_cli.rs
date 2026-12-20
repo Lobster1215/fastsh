@@ -192,15 +192,58 @@ fn dir_supports_bare_listing_and_recursion() {
 }
 
 #[test]
+fn dir_can_list_only_directories() {
+    for flag in ["/ad", "/A:D"] {
+        let cmd = format!("dir /b {flag} src");
+        let text = ok(&["run", "--quiet", "--", &cmd]);
+        assert!(text.lines().any(|line| line == "shell"), "{text}");
+        assert!(!text.lines().any(|line| line == "main.rs"), "{text}");
+        let glob = format!("dir /b {flag} src/*");
+        assert_eq!(ok(&["run", "--quiet", "--", &glob]), text);
+    }
+    let out = run(&["run", "--quiet", "--", "dir /b /ad src/main.rs"]);
+    assert!(!out.status.success() && out.stdout.is_empty());
+}
+
+#[test]
+fn dir_recursive_matches_names_at_every_depth() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shell/exec.rs");
+    for command in [r"dir /s /b src\EXEC.RS", "dir /b src/*xec.?s /S"] {
+        let text = ok(&["run", "--quiet", "--", command]);
+        assert_eq!(std::path::Path::new(text.trim()), path, "{text}");
+    }
+    let text = ok(&[
+        "run",
+        "--quiet",
+        "--",
+        "dir /s /b src/*.rs | grep -E '(main|exec)[.]rs$'",
+    ]);
+    assert!(text.lines().any(|line| line.ends_with(r"\src\main.rs")));
+    assert!(text
+        .lines()
+        .any(|line| line.ends_with(r"\src\shell\exec.rs")));
+    let out = run(&["run", "--quiet", "--", "dir /s src/missing-test-1999.zz"]);
+    assert!(!out.status.success() && out.stdout.is_empty());
+    let text = ok(&["run", "--quiet", "--", "dir /s /b src/main.rs src/exec.rs"]);
+    assert_eq!(text.lines().count(), 2, "{text}");
+}
+
+#[test]
 fn dir_respects_root() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let out = Command::new(env!("CARGO_BIN_EXE_fastsh"))
-        .args(["run", "--quiet", "--", "dir /b .."])
-        .current_dir(&src)
-        .env("FASTSH_ROOT", &src)
-        .env("FASTSH_NO_METRICS", "1")
-        .output()
-        .unwrap();
-    assert!(!out.status.success());
-    assert!(out.stdout.is_empty());
+    for cmd in [
+        "dir /b ..",
+        "dir /s /b ../Cargo.toml",
+        "dir /s /b ../*.toml",
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_fastsh"))
+            .args(["run", "--quiet", "--", cmd])
+            .current_dir(&src)
+            .env("FASTSH_ROOT", &src)
+            .env("FASTSH_NO_METRICS", "1")
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+    }
 }

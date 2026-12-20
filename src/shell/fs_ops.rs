@@ -320,6 +320,7 @@ impl ShellCommand for LsCommand {
 #[derive(Default, Clone, Copy)]
 struct LsOpts {
     bare: bool,
+    directories_only: bool,
     all: bool,
     almost_all: bool,
     long: bool,
@@ -339,7 +340,7 @@ pub(super) fn run_ls_sync(
     dir: bool,
 ) -> Result<(i32, String, String), String> {
     let (opts, targets) = if dir { dir_options(args)? } else { ls_options(args)? };
-    list_targets(opts, targets, cwd, ctx)
+    list_targets(opts, targets, cwd, ctx, dir)
 }
 
 fn dir_options(args: &[String]) -> Result<(LsOpts, Vec<String>), String> {
@@ -348,6 +349,10 @@ fn dir_options(args: &[String]) -> Result<(LsOpts, Vec<String>), String> {
     for arg in args {
         match arg.to_ascii_lowercase().as_str() {
             "/a" => opts.almost_all = true,
+            "/ad" | "/a:d" => {
+                opts.almost_all = true;
+                opts.directories_only = true;
+            }
             "/b" => {
                 opts.bare = true;
                 opts.long = false;
@@ -389,6 +394,7 @@ fn ls_options(args: &[String]) -> Result<(LsOpts, Vec<String>), String> {
     }
     let opts = LsOpts {
         bare: false,
+        directories_only: false,
         all: parsed.has("all"),
         almost_all: parsed.has("almost_all"),
         long,
@@ -403,11 +409,40 @@ fn ls_options(args: &[String]) -> Result<(LsOpts, Vec<String>), String> {
     Ok((opts, parsed.into_positionals()))
 }
 
+// Existing directory operands are roots. Otherwise search the operand's
+// parent, even when the named file does not exist at that level.
+fn filtered_dir_target(
+    target: &str,
+    cwd: &Path,
+    ctx: &ExecCtx,
+) -> Result<(PathBuf, Option<glob::Pattern>), String> {
+    let path = Path::new(target);
+    let leaf = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    if !leaf.contains(['*', '?']) {
+        let resolved = ctx.resolve_path(cwd, target, PathAccess::Read)?;
+        if resolved.is_dir() || leaf.is_empty() || target.ends_with(['/', '\\']) {
+            return Ok((resolved, None));
+        }
+    }
+    let parent = path
+        .parent()
+        .and_then(|p| p.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(".");
+    let dir = ctx.resolve_path(cwd, parent, PathAccess::Read)?;
+    // Brackets are literal in CMD. The common *.* also includes extensionless names.
+    let mask = if leaf == "*.*" { "*" } else { leaf };
+    let pattern = glob::Pattern::new(&mask.replace('[', "[[]"))
+        .map_err(|e| format!("dir: invalid filename mask '{leaf}': {e}"))?;
+    Ok((dir, Some(pattern)))
+}
+
 fn list_targets(
     opts: LsOpts,
     mut targets: Vec<String>,
     cwd: &Path,
     ctx: &ExecCtx,
+    dir: bool,
 ) -> Result<(i32, String, String), String> {
     if targets.is_empty() {
         targets.push(".".to_string());
@@ -421,6 +456,16 @@ fn list_targets(
     let mut dirs = Vec::new();
 
     for t in &targets {
+        if dir && (opts.recursive || opts.directories_only) {
+            match filtered_dir_target(t, cwd, ctx) {
+                Ok((base, mask)) => dirs.push((t.clone(), base, mask)),
+                Err(msg) => {
+                    err.push_str(&format!("{msg}\n"));
+                    exit_code = 1;
+                }
+            }
+            continue;
+        }
         let resolved = match ctx.resolve_path(cwd, t, PathAccess::Read) {
             Ok(p) => p,
             Err(msg) => {
@@ -440,7 +485,7 @@ fn list_targets(
                             .unwrap_or(false);
                     files.push((t.clone(), resolved, meta, is_sym));
                 } else {
-                    dirs.push((t.clone(), resolved));
+                    dirs.push((t.clone(), resolved, None));
                 }
             }
             Err(e) => {
@@ -460,22 +505,34 @@ fn list_targets(
 
     let show_headers = targets.len() > 1 || opts.recursive;
     let mut visited: HashSet<PathBuf> = HashSet::new();
-    for (idx, (display, dir_path)) in dirs.iter().enumerate() {
-        if !opts.bare && (!files.is_empty() || idx > 0) {
+    for (idx, (display, dir_path, mask)) in dirs.iter().enumerate() {
+        if dir {
+            visited.clear();
+        }
+        let filtered = mask.is_some() || opts.directories_only;
+        let start = out.len();
+        let err_start = err.len();
+        if !filtered && !opts.bare && (!files.is_empty() || idx > 0) {
             out.push('\n');
         }
+        let base = dir_path.to_string_lossy();
         list_dir_recursive(
             &mut out,
             &mut err,
             &mut exit_code,
-            display,
+            if mask.is_some() { &base } else { display },
             dir_path,
             opts,
+            mask.as_ref(),
             show_headers,
             &mut visited,
             ctx,
             &fmt,
         );
+        if filtered && out.len() == start && err.len() == err_start {
+            err.push_str(&format!("dir: no matches for '{display}'\n"));
+            exit_code = 1;
+        }
     }
 
     Ok((exit_code, out, err))
@@ -514,6 +571,7 @@ fn list_dir_recursive(
     display: &str,
     dir_path: &Path,
     opts: LsOpts,
+    mask: Option<&glob::Pattern>,
     show_header: bool,
     visited: &mut HashSet<PathBuf>,
     ctx: &ExecCtx,
@@ -527,7 +585,8 @@ fn list_dir_recursive(
             }
         }
     }
-    if show_header && !opts.bare {
+    let filtered = mask.is_some() || opts.directories_only;
+    if !filtered && show_header && !opts.bare {
         out.push_str(&format!("{display}:\n"));
     }
     let read_dir = match fs::read_dir(dir_path) {
@@ -573,8 +632,24 @@ fn list_dir_recursive(
 
     sort_ls_entries(&mut entries, opts);
     let mut subdirs = Vec::new();
+    let mut needs_header = filtered && show_header && !opts.bare;
+    let match_options = glob::MatchOptions {
+        case_sensitive: false,
+        ..glob::MatchOptions::new()
+    };
     for (name, path, meta, is_sym) in &entries {
-        format_ls_entry(out, name, path, meta, *is_sym, opts, fmt);
+        if (!opts.directories_only || meta.is_dir())
+            && mask.is_none_or(|m| m.matches_with(name, match_options))
+        {
+            if needs_header {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                out.push_str(&format!("{display}:\n"));
+                needs_header = false;
+            }
+            format_ls_entry(out, name, path, meta, *is_sym, opts, fmt);
+        }
         if opts.recursive && meta.is_dir() && name != "." && name != ".." {
             // Never descend through junctions/symlinks (cycles, root escape),
             // and keep every recursed directory inside `--root`.
@@ -596,11 +671,11 @@ fn list_dir_recursive(
     }
 
     for (sub_disp, sub_path) in subdirs {
-        if !opts.bare {
+        if !filtered && !opts.bare {
             out.push('\n');
         }
         list_dir_recursive(
-            out, err, exit_code, &sub_disp, &sub_path, opts, true, visited, ctx, fmt,
+            out, err, exit_code, &sub_disp, &sub_path, opts, mask, true, visited, ctx, fmt,
         );
     }
 }

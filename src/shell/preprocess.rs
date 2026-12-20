@@ -5137,9 +5137,34 @@ fn rewrite_words_pipeline(inner: &mut PipelineInner, table: &RewriteTable, under
     }
 }
 
+// Shell expansion would discard nested matches for dir /s and turn matching
+// directories into roots for dir /ad. Preserve only static leaf masks.
+fn preserve_dir_masks(args: &mut [parser::Word]) {
+    let Some((head, operands)) = args.split_first_mut() else {
+        return;
+    };
+    if !matches!(head.parts().as_slice(), [WordPart::Text(s)] if s.eq_ignore_ascii_case("dir"))
+        || !operands.iter().filter_map(literal_word_text).any(|s| {
+            matches!(s.to_ascii_lowercase().as_str(), "/s" | "/ad" | "/a:d")
+        })
+    {
+        return;
+    }
+    for word in operands {
+        let Some(s) = literal_word_text(word) else {
+            continue;
+        };
+        let (parent, name) = s.rsplit_once(['/', '\\']).unwrap_or(("", &s));
+        if name.contains(['*', '?', '[']) && !parent.contains(['*', '?']) {
+            *word = parser::Word::new_string(&s);
+        }
+    }
+}
+
 fn rewrite_words_command(cmd: &mut parser::Command, table: &RewriteTable, under_root: bool) {
     match &mut cmd.inner {
         CommandInner::Simple(simple) => {
+            preserve_dir_masks(&mut simple.args);
             let redir_needs = cmd.redirect.as_ref().is_some_and(redirect_needs_bash_eval);
             let cmd_needs = simple
                 .args
