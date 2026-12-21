@@ -192,6 +192,36 @@ fn dir_supports_bare_listing_and_recursion() {
 }
 
 #[test]
+fn cmd_compat_dir_masks_list_matches_without_opening_them() {
+    for cmd in [r"dir /b src\sh*", "dir /b src/SH?LL | cat"] {
+        assert_eq!(ok(&["run", "--quiet", "--", cmd]).trim(), "shell");
+    }
+    let text = ok(&["run", "--quiet", "--", "dir /b src/*"]);
+    assert!(text.lines().any(|s| s == "shell"));
+    assert!(text.lines().any(|s| s == "main.rs"));
+    assert!(!text.lines().any(|s| s == "exec.rs"));
+    let out = run(&["run", "--quiet", "--", "dir /b src/missing-*.xyz"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8(out.stderr)
+        .unwrap()
+        .contains("dir: no matches"));
+}
+
+#[test]
+fn cmd_compat_dir_write_time_is_the_default() {
+    let ordinary = ok(&["run", "--quiet", "--", "dir Cargo.toml"]);
+    assert_eq!(ok(&["run", "--quiet", "--", "dir /tw Cargo.toml"]), ordinary);
+    assert_eq!(
+        ok(&["run", "--quiet", "--", "dir /T:W Cargo.toml"]),
+        ordinary
+    );
+    assert!(!run(&["run", "--quiet", "--", "dir /t:x Cargo.toml"])
+        .status
+        .success());
+}
+
+#[test]
 fn dir_can_list_only_directories() {
     for flag in ["/ad", "/A:D"] {
         let cmd = format!("dir /b {flag} src");
@@ -233,6 +263,7 @@ fn dir_respects_root() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for cmd in [
         "dir /b ..",
+        "dir /b ../*.toml",
         "dir /s /b ../Cargo.toml",
         "dir /s /b ../*.toml",
     ] {

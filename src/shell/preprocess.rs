@@ -5698,16 +5698,13 @@ fn rewrite_words_pipeline(inner: &mut PipelineInner, table: &RewriteTable, under
     }
 }
 
-// Shell expansion would discard nested matches for dir /s and turn matching
-// directories into roots for dir /ad. Preserve only static leaf masks.
+// Keep static leaf masks for dir. Expanding them here turns matched directories
+// into roots to list and drops nested matches for /s.
 fn preserve_dir_masks(args: &mut [parser::Word]) {
     let Some((head, operands)) = args.split_first_mut() else {
         return;
     };
     if !matches!(head.parts().as_slice(), [WordPart::Text(s)] if s.eq_ignore_ascii_case("dir"))
-        || !operands.iter().filter_map(literal_word_text).any(|s| {
-            matches!(s.to_ascii_lowercase().as_str(), "/s" | "/ad" | "/a:d")
-        })
     {
         return;
     }

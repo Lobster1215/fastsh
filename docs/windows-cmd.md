@@ -2,7 +2,7 @@
 
 `windows-cmd` carries the Windows CLI changes. The fork's `main` tracks
 `QwinkleTee/fastsh`. The initial base is v1.5.0. Check `fastsh --version`
-for the `+windows-cmd.4` suffix. The upstream self-updater can replace this
+for the `+windows-cmd.5` suffix. The upstream self-updater can replace this
 build with an upstream binary.
 
 ## Examples in cmd.exe
@@ -21,11 +21,15 @@ fastsh.exe batch -- "dir /s /b src\exec.rs" "dir /b /ad src"
   in compound shell commands retain upstream behavior.
 - `dir` uses the same filesystem checks and traversal as `ls`. It supports
   `/b` for bare names, `/s` for recursion, `/a` to include dotfiles,
-  `/ad` or `/a:d` for directories only, and `/-c` for ungrouped sizes.
+  `/ad` or `/a:d` for directories only, `/-c` for ungrouped sizes, and
+  `/t:w` or `/tw` for the default last write time. A filename mask such as
+  `src\sh*` lists matching directory names without opening those directories.
   With `/s`, a filename or a mask such as `src\*.rs` is matched at every
   depth below its parent. An existing directory lists its contents.
   `/b /s` prints full paths. The default output follows `ls -l` formatting.
   Other CMD switches and attribute filters are outside this subset.
+- For legacy .NET Framework `csc.exe`, absolute `.cs` source arguments use
+  Windows separators so the compiler retains the source directory.
 - Pass each command as a single argument. The CLI also accepts simple split
   Git arguments after `run --`. If a launcher escapes the outer quotes
   around every command, fastsh checks the original Windows command line

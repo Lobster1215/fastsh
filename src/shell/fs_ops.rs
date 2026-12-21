@@ -359,6 +359,7 @@ fn dir_options(args: &[String]) -> Result<(LsOpts, Vec<String>), String> {
                 opts.long = false;
             }
             "/s" => opts.recursive = true,
+            "/t:w" | "/tw" => {} // Long listings already use the last write time.
             "/-c" => {} // Long listings already use ungrouped byte counts.
             s if s.starts_with('/') && !s[1..].contains(['/', '\\']) => {
                 return Err(format!("unsupported switch: {arg}"));
@@ -457,7 +458,7 @@ fn list_targets(
     let mut dirs = Vec::new();
 
     for t in &targets {
-        if dir && (opts.recursive || opts.directories_only) {
+        if dir && (opts.recursive || opts.directories_only || t.contains(['*', '?'])) {
             match filtered_dir_target(t, cwd, ctx) {
                 Ok((base, mask)) => dirs.push((t.clone(), base, mask)),
                 Err(msg) => {

@@ -1444,8 +1444,23 @@ fn build_command_line(program: &Path, args: &[OsString]) -> Result<Vec<u16>, Str
         wide.push(0);
         wide
     } else {
+        let is_csc = program
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("csc.exe"));
         for arg in args {
             cmdline.push(' ');
+            // Legacy .NET Framework csc loses the parent of a slash-normalized
+            // source path. Restore separators only for absolute C# operands.
+            if is_csc {
+                let path = Path::new(arg);
+                if path.is_absolute()
+                    && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("cs"))
+                {
+                    let native = arg.to_string_lossy().replace('/', "\\");
+                    append_quoted_arg(&mut cmdline, OsStr::new(&native));
+                    continue;
+                }
+            }
             append_quoted_arg(&mut cmdline, arg);
         }
         cmdline.encode_utf16().chain(std::iter::once(0)).collect()
@@ -3148,6 +3163,22 @@ fn compute_wait_ms(deadline: Option<Instant>, now: Instant) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cmd_compat_csc_source_paths_use_native_separators() {
+        let args = [
+            OsString::from("D:/src/示例 file.CS"),
+            OsString::from("/reference:D:/lib/example.dll"),
+        ];
+        let line = |program: &str| {
+            let wide = build_command_line(Path::new(program), &args).unwrap();
+            String::from_utf16(&wide[..wide.len() - 1]).unwrap()
+        };
+        let compiler = line(r"C:\tools\CSC.EXE");
+        assert!(compiler.contains(r#""D:\src\示例 file.CS""#), "{compiler}");
+        assert!(compiler.contains("/reference:D:/lib/example.dll"));
+        assert!(line("other.exe").contains("D:/src/示例 file.CS"));
+    }
 
     #[test]
     fn cmd_batch_arg_rejects_batbadbut_and_quotes_safe_spaces() {
