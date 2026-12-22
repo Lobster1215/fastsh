@@ -318,6 +318,12 @@ impl ShellCommand for LsCommand {
     }
 }
 
+#[derive(Clone, Copy)]
+enum TimeOrder {
+    OldestFirst,
+    NewestFirst,
+}
+
 #[derive(Default, Clone, Copy)]
 struct LsOpts {
     bare: bool,
@@ -329,7 +335,7 @@ struct LsOpts {
     recursive: bool,
     reverse: bool,
     sort_size: bool,
-    sort_time: bool,
+    time_order: Option<TimeOrder>,
     dir_only: bool,
     classify: bool,
 }
@@ -359,6 +365,8 @@ fn dir_options(args: &[String]) -> Result<(LsOpts, Vec<String>), String> {
                 opts.long = false;
             }
             "/s" => opts.recursive = true,
+            "/od" | "/o:d" => opts.time_order = Some(TimeOrder::OldestFirst),
+            "/o-d" | "/o:-d" => opts.time_order = Some(TimeOrder::NewestFirst),
             "/t:w" | "/tw" => {} // Long listings already use the last write time.
             "/-c" => {} // Long listings already use ungrouped byte counts.
             s if s.starts_with('/') && !s[1..].contains(['/', '\\']) => {
@@ -404,7 +412,7 @@ fn ls_options(args: &[String]) -> Result<(LsOpts, Vec<String>), String> {
         recursive: parsed.has("recursive"),
         reverse: parsed.has("reverse"),
         sort_size: parsed.has("sort_size"),
-        sort_time: parsed.has("sort_time"),
+        time_order: parsed.has("sort_time").then_some(TimeOrder::NewestFirst),
         dir_only: parsed.has("dir_only"),
         classify: parsed.has("classify"),
     };
@@ -699,10 +707,15 @@ fn sort_ls_entries(entries: &mut [LsEntry], opts: LsOpts) {
     entries.sort_by(|a, b| {
         let ord = if opts.sort_size {
             b.2.len().cmp(&a.2.len()).then_with(|| a.0.cmp(&b.0))
-        } else if opts.sort_time {
+        } else if let Some(order) = opts.time_order {
             let ta = a.2.modified().unwrap_or(UNIX_EPOCH);
             let tb = b.2.modified().unwrap_or(UNIX_EPOCH);
-            tb.cmp(&ta).then_with(|| a.0.cmp(&b.0))
+            // CMD reverses only the timestamp comparison, keeping names ordered on ties.
+            match order {
+                TimeOrder::OldestFirst => ta.cmp(&tb),
+                TimeOrder::NewestFirst => tb.cmp(&ta),
+            }
+            .then_with(|| a.0.cmp(&b.0))
         } else {
             cmp_ascii_ci(&a.0, &b.0)
         };

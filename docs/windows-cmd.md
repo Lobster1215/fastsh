@@ -2,7 +2,7 @@
 
 `windows-cmd` carries the Windows CLI changes. The fork's `main` tracks
 `QwinkleTee/fastsh`. The initial base is v1.5.0. Check `fastsh --version`
-for the `+windows-cmd.5` suffix. The upstream self-updater can replace this
+for the `+windows-cmd.6` suffix. The upstream self-updater can replace this
 build with an upstream binary.
 
 ## Examples in cmd.exe
@@ -24,6 +24,8 @@ fastsh.exe batch -- "dir /s /b src\exec.rs" "dir /b /ad src"
   `/ad` or `/a:d` for directories only, `/-c` for ungrouped sizes, and
   `/t:w` or `/tw` for the default last write time. A filename mask such as
   `src\sh*` lists matching directory names without opening those directories.
+  Use `/od` or `/o:d` for oldest first, `/o-d` or `/o:-d` for newest first.
+  Both sort by last write time and use ascending names for ties.
   With `/s`, a filename or a mask such as `src\*.rs` is matched at every
   depth below its parent. An existing directory lists its contents.
   `/b /s` prints full paths. The default output follows `ls -l` formatting.

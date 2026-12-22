@@ -278,3 +278,40 @@ fn dir_respects_root() {
         assert!(out.stdout.is_empty());
     }
 }
+
+#[test]
+fn dir_orders_by_write_time_without_reversing_ties() {
+    use std::{
+        fs,
+        time::{Duration, UNIX_EPOCH},
+    };
+    let base = std::env::temp_dir().join(format!("dir-order-{}", std::process::id()));
+    fs::create_dir(&base).unwrap();
+    for (name, day) in [("z.txt", 1), ("a.txt", 2), ("b.txt", 3), ("c.txt", 3)] {
+        fs::File::create_new(base.join(name))
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(1_700_000_000 + day * 86400))
+            .unwrap();
+    }
+    let oldest = ["z.txt", "a.txt", "b.txt", "c.txt"];
+    let newest = ["b.txt", "c.txt", "a.txt", "z.txt"];
+    for (cmd, expected) in [
+        ("dir /b /od", oldest),
+        ("dir /O:D /b /t:w *.txt", oldest),
+        ("dir /b /o-d", newest),
+        ("dir /b /O:-D *.txt | cat", newest),
+        ("ls -t", newest),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_fastsh"))
+            .args(["run", "--quiet", "--", cmd])
+            .current_dir(&base)
+            .env("FASTSH_ROOT", &base)
+            .env("FASTSH_NO_METRICS", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{cmd}: {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(text.lines().collect::<Vec<_>>(), expected, "{cmd}");
+    }
+    fs::remove_dir_all(base).unwrap();
+}
