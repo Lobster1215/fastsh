@@ -43,7 +43,7 @@ use super::fence::{
     DirTargetPolicy, ExecCtx, NullDevicePolicy, PathAccess, ResolvedWriteTarget,
 };
 use super::fs_ops::{
-    arg_strings, run_cat_sync, run_cp_sync, run_head_or_tail_sync, run_ls_sync, run_mkdir_sync,
+    arg_strings, run_cat_sync, run_copy_sync, run_cp_sync, run_head_or_tail_sync, run_ls_sync, run_mkdir_sync,
     run_mv_sync, run_rm_sync, run_wc_sync, stdin_is_connected, CatCommand, GuardedCdCommand,
     GuardedCpCommand, GuardedMkdirCommand, GuardedMvCommand, GuardedRmCommand, HeadCommand,
     LsCommand, PipeReadAdapter, TailCommand, WcCommand,
@@ -531,14 +531,18 @@ fn d_rm(
 }
 
 fn d_cp(
-    _n: &str,
+    name: &str,
     args: &[String],
     cwd: &Path,
     _env: &HashMap<OsString, OsString>,
     ctx: &ExecCtx,
     _stdin: Option<ShellPipeReader>,
 ) -> (i32, String, String) {
-    run_cp_sync(args, cwd, ctx)
+    if name.eq_ignore_ascii_case("copy") {
+        run_copy_sync(args, cwd, ctx)
+    } else {
+        run_cp_sync(args, cwd, ctx)
+    }
 }
 
 fn d_mv(
@@ -1014,7 +1018,8 @@ static BUILTIN_REGISTRY: &[BuiltinSpec] = &[
     BuiltinSpec::full("websearch", Some(|c, _, _| Some(Rc::new(WebsearchCommand { stats: c.stats.clone() }))), d_websearch, DirectTier::None, false, false),
     BuiltinSpec::full("mkdir", Some(|c, _, _| Some(Rc::new(GuardedMkdirCommand { ctx: c.clone() }))), d_mkdir, DirectTier::None, false, false),
     BuiltinSpec::full("rm", Some(|c, _, _| Some(Rc::new(GuardedRmCommand { ctx: c.clone() }))), d_rm, DirectTier::None, false, false),
-    BuiltinSpec::full("cp", Some(|c, _, _| Some(Rc::new(GuardedCpCommand { ctx: c.clone() }))), d_cp, DirectTier::None, false, false),
+    BuiltinSpec::full("cp", Some(|c, _, _| Some(Rc::new(GuardedCpCommand { ctx: c.clone(), run: run_cp_sync }))), d_cp, DirectTier::None, false, false),
+    BuiltinSpec::full("copy", Some(|c, _, _| Some(Rc::new(GuardedCpCommand { ctx: c.clone(), run: run_copy_sync }))), d_cp, DirectTier::None, false, false),
     BuiltinSpec::full("mv", Some(|c, _, _| Some(Rc::new(GuardedMvCommand { ctx: c.clone() }))), d_mv, DirectTier::None, false, false),
     BuiltinSpec::deno_only("unset", Some(|c, _, _| Some(Rc::new(WindowsUnsetCommand { stats: c.stats.clone() }))), false, true),
     BuiltinSpec::deno_only(

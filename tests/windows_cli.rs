@@ -315,3 +315,56 @@ fn dir_orders_by_write_time_without_reversing_ties() {
     }
     fs::remove_dir_all(base).unwrap();
 }
+
+#[test]
+fn copy_creates_binary_files_without_overwriting_or_escaping_root() {
+    use std::fs;
+    let base = std::env::temp_dir().join(format!("copy-cli-{}", std::process::id()));
+    let root = base.join("root");
+    fs::create_dir(&base).unwrap();
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(root.join("sub")).unwrap();
+    let data = [0, 26, 255, 13, 10];
+    fs::write(root.join("src.bin"), data).unwrap();
+    fs::write(base.join("outside.bin"), b"private").unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_fastsh"))
+            .args(args)
+            .current_dir(&root)
+            .env("FASTSH_ROOT", &root)
+            .env("FASTSH_NO_METRICS", "1")
+            .output()
+            .unwrap()
+    };
+    let out = invoke(&["run", "--quiet", "--", "copy src.bin dst.bin"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read(root.join("dst.bin")).unwrap(), data);
+    let batch = invoke(&["batch", "--", "copy src.bin '副本 1.bin'", "copy src.bin sub"]);
+    assert!(batch.status.success(), "{batch:?}");
+    for path in ["副本 1.bin", "sub/src.bin"] {
+        assert_eq!(fs::read(root.join(path)).unwrap(), data);
+    }
+    fs::write(root.join("dst.bin"), b"keep").unwrap();
+    for cmd in [
+        "copy src.bin dst.bin",
+        "copy /y src.bin dst.bin",
+        "copy src.bin ../escape.bin",
+        "copy ../outside.bin leak.bin",
+        "copy missing.bin leak.bin",
+        "copy src.bin dst.bin sub",
+        "copy sub leak.bin",
+        "copy nul dst.bin",
+        "copy src.bin+dst.bin leak.bin",
+    ] {
+        let out = invoke(&["run", "--quiet", "--", cmd]);
+        assert!(!out.status.success(), "{cmd}: {out:?}");
+    }
+    assert_eq!(fs::read(root.join("dst.bin")).unwrap(), b"keep");
+    assert!(!root.join("leak.bin").exists());
+    assert!(!base.join("escape.bin").exists());
+    assert!(!root.join("sub/dst.bin").exists());
+    let cp = invoke(&["run", "--quiet", "--", "cp src.bin dst.bin"]);
+    assert!(cp.status.success(), "{cp:?}");
+    assert_eq!(fs::read(root.join("dst.bin")).unwrap(), data);
+    fs::remove_dir_all(base).unwrap();
+}

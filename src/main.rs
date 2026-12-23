@@ -35,7 +35,7 @@ use session::SessionManager;
 use shell::BatchJob;
 
 #[derive(Parser)]
-#[command(name = "fastsh", version = concat!(env!("CARGO_PKG_VERSION"), "+windows-cmd.6"), about = "Fast native Windows 11 command runner & MCP server")]
+#[command(name = "fastsh", version = concat!(env!("CARGO_PKG_VERSION"), "+windows-cmd.7"), about = "Fast native Windows 11 command runner & MCP server")]
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,

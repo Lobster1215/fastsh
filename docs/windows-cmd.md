@@ -2,7 +2,7 @@
 
 `windows-cmd` carries the Windows CLI changes. The fork's `main` tracks
 `QwinkleTee/fastsh`. The initial base is v1.5.0. Check `fastsh --version`
-for the `+windows-cmd.6` suffix. The upstream self-updater can replace this
+for the `+windows-cmd.7` suffix. The upstream self-updater can replace this
 build with an upstream binary.
 
 ## Examples in cmd.exe
@@ -17,6 +17,10 @@ fastsh.exe batch -- "dir /s /b src\exec.rs" "dir /b /ad src"
 
 - `type` shares the existing `cat` implementation, file access checks and
   failure status. It does not emulate every CMD switch.
+- `copy source destination` copies one file to a new file or into an
+  existing directory. It uses the same path checks as `cp`. An existing
+  file is never overwritten. Switches, concatenation and device names
+  such as `NUL` are unsupported. Use `cp` for POSIX copy behavior.
 - A standalone CLI `cd` prints the working directory. Directory changes
   in compound shell commands retain upstream behavior.
 - `dir` uses the same filesystem checks and traversal as `ls`. It supports

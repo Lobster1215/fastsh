@@ -2322,9 +2322,33 @@ fn clear_readonly(path: &Path, mut perms: fs::Permissions) {
 
 pub(super) struct GuardedCpCommand {
     pub ctx: ExecCtx,
+    pub run: FsMutSyncFn,
 }
 
 pub(super) fn run_cp_sync(args: &[String], cwd: &Path, ctx: &ExecCtx) -> (i32, String, String) {
+    run_cp_impl(args, cwd, ctx, false)
+}
+
+pub(super) fn run_copy_sync(args: &[String], cwd: &Path, ctx: &ExecCtx) -> (i32, String, String) {
+    if args.len() != 2
+        || args.iter().any(|arg| {
+            arg.is_empty()
+                || arg.starts_with(['/', '-'])
+                || arg.contains(['+', '*', '?', '\0'])
+                || is_null_device(arg)
+        })
+    {
+        return (1, String::new(), "copy: expected one source and one destination without switches\n".into());
+    }
+    run_cp_impl(args, cwd, ctx, true)
+}
+
+fn run_cp_impl(
+    args: &[String],
+    cwd: &Path,
+    ctx: &ExecCtx,
+    no_clobber: bool,
+) -> (i32, String, String) {
     let parsed = match PosixArgParser::parse("cp", CP_FLAGS, args, ParseOptions::default()) {
         Ok(p) => p,
         Err(msg) => return (1, String::new(), format!("{msg}\n")),
@@ -2487,7 +2511,9 @@ pub(super) fn run_cp_sync(args: &[String], cwd: &Path, ctx: &ExecCtx) -> (i32, S
                 }
             }
         }
-        let res = if src.is_dir() {
+        let res = if no_clobber {
+            copy_new_file(&src, &target)
+        } else if src.is_dir() {
             if recursive {
                 copy_dir_recursive(&src, &target, ctx.root.as_deref())
             } else {
@@ -2620,6 +2646,27 @@ fn truncate_to_empty_file(target: &Path, force: bool) -> io::Result<()> {
     }
 }
 
+// CMD would prompt for an existing file. Noninteractive copy must never
+// silently replace it, even if it appears after the path checks above.
+fn copy_new_file(src: &Path, target: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::CopyFileW;
+
+    if !fs::symlink_metadata(src)?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "expected a regular file"));
+    }
+    if fs::symlink_metadata(target).is_ok() {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "destination already exists"));
+    }
+    let src: Vec<_> = src.as_os_str().encode_wide().chain([0]).collect();
+    let dst: Vec<_> = target.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: both buffers are NUL-terminated and live through the synchronous call.
+    if unsafe { CopyFileW(src.as_ptr(), dst.as_ptr(), 1) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 fn copy_file_with_force(src: &Path, target: &Path, force: bool) -> io::Result<()> {
     match fs::copy(src, target) {
         Ok(_) => Ok(()),
@@ -2642,7 +2689,7 @@ fn copy_file_with_force(src: &Path, target: &Path, force: bool) -> io::Result<()
 
 impl ShellCommand for GuardedCpCommand {
     fn execute(&self, context: ShellCommandContext) -> LocalBoxFuture<'static, ExecuteResult> {
-        exec_blocking_fs_mut(context, &self.ctx, run_cp_sync)
+        exec_blocking_fs_mut(context, &self.ctx, self.run)
     }
 }
 
