@@ -368,3 +368,60 @@ fn copy_creates_binary_files_without_overwriting_or_escaping_root() {
     assert_eq!(fs::read(root.join("dst.bin")).unwrap(), data);
     fs::remove_dir_all(base).unwrap();
 }
+
+#[test]
+fn del_only_removes_one_literal_file_inside_root() {
+    use std::fs;
+    let base = std::env::temp_dir().join(format!("del-cli-{}", std::process::id()));
+    let root = base.join("root");
+    fs::create_dir(&base).unwrap();
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(root.join("sub")).unwrap();
+    fs::create_dir(root.join("empty")).unwrap();
+    fs::write(base.join("outside.txt"), b"keep").unwrap();
+    for name in ["sub/test.bin", "临时 文件.txt", "keep.txt", "only.tmp"] {
+        fs::write(root.join(name), b"data").unwrap();
+    }
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_fastsh"))
+            .args(args)
+            .current_dir(&root)
+            .env("FASTSH_ROOT", &root)
+            .env("FASTSH_NO_METRICS", "1")
+            .output()
+            .unwrap()
+    };
+    let invalid = invoke(&["batch", "--", "del keep.txt", "del *.tmp"]);
+    assert!(!invalid.status.success());
+    assert!(root.join("keep.txt").exists() && root.join("only.tmp").exists());
+    let batch = invoke(&["batch", "--", r"del sub\test.bin", "echo ok"]);
+    assert!(batch.status.success(), "{batch:?}");
+    assert!(!root.join("sub/test.bin").exists());
+    let single = invoke(&["run", "--quiet", "--", "DEL '临时 文件.txt'"]);
+    assert!(single.status.success(), "{single:?}");
+    assert!(!root.join("临时 文件.txt").exists());
+    for cmd in [
+        "del missing.txt",
+        "del ../outside.txt",
+        "del empty",
+        "del sub",
+        "del *.tmp",
+        "del /s keep.txt",
+        "del -rf sub",
+        "del keep.txt only.tmp",
+        "del keep.txt && echo ok",
+        "del keep.txt; echo ok",
+        "del 'keep.txt' 'only.tmp'",
+        "del $TEST_FILE",
+        "del 'keep.txt:stream'",
+        "rm --regular-file -r sub",
+        "rm --regular-file keep.txt only.tmp",
+    ] {
+        let out = invoke(&["run", "--quiet", "--", cmd]);
+        assert!(!out.status.success(), "{cmd}: {out:?}");
+        assert!(root.join("empty").is_dir() && root.join("sub").is_dir());
+        assert!(root.join("keep.txt").exists() && root.join("only.tmp").exists());
+        assert!(base.join("outside.txt").exists());
+    }
+    fs::remove_dir_all(base).unwrap();
+}

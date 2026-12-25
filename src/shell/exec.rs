@@ -1094,7 +1094,7 @@ pub(super) fn is_control_flow_builtin(name: &str, has_root: bool) -> bool {
     }
 }
 
-fn parse_no_builtin_opt_out(raw: &str, name: &str) -> bool {
+pub(crate) fn parse_no_builtin_opt_out(raw: &str, name: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty()
         || trimmed == "0"

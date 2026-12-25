@@ -495,6 +495,19 @@ struct SsrfSafeResolver {
     allow_cidrs: Arc<[IpCidr]>,
 }
 
+// RFC 6761 section 6.4: a local resolver must not turn a reserved
+// .invalid name into a routable address, even on a wildcard DNS network.
+async fn lookup_direct_host(host: &str, port: u16) -> std::io::Result<Vec<std::net::SocketAddr>> {
+    let last_label = host.trim_end_matches('.').rsplit('.').next().unwrap_or_default();
+    if last_label.eq_ignore_ascii_case("invalid") {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "reserved .invalid name",
+        ));
+    }
+    Ok(tokio::net::lookup_host((host, port)).await?.collect())
+}
+
 impl reqwest::dns::Resolve for SsrfSafeResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let policy = self.policy;
@@ -507,15 +520,14 @@ impl reqwest::dns::Resolve for SsrfSafeResolver {
                     format!("[blocked by SSRF guard: host '{host}' is not allowed]"),
                 )) as Box<dyn std::error::Error + Send + Sync>);
             }
-            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+            let addrs = lookup_direct_host(&host, 0)
                 .await
                 .map_err(|e| {
                     Box::new(std::io::Error::new(
                         e.kind(),
                         format!("[blocked by SSRF guard: DNS lookup failed for '{host}': {e}]"),
                     )) as Box<dyn std::error::Error + Send + Sync>
-                })?
-                .collect();
+                })?;
             if addrs.is_empty() {
                 return Err(Box::new(std::io::Error::new(
                     std::io::ErrorKind::AddrNotAvailable,
@@ -1597,12 +1609,9 @@ async fn validate_hop_and_route(
     }
     let host_str = parsed.host_str().unwrap_or_default();
     let port = parsed.port_or_known_default().unwrap_or(80);
-    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host_str, port))
-        .await
-        .map_err(|e| {
-            format!("[blocked by SSRF guard: DNS lookup failed for '{host_str}': {e}]")
-        })?
-        .collect();
+    let addrs = lookup_direct_host(host_str, port).await.map_err(|e| {
+        format!("[blocked by SSRF guard: DNS lookup failed for '{host_str}': {e}]")
+    })?;
     if addrs.is_empty() {
         return Err(format!(
             "[blocked by SSRF guard: DNS returned no addresses for '{host_str}']"
@@ -4764,6 +4773,24 @@ mod tests {
         let _ = fs::remove_file(&cached_txt);
         let _ = fs::remove_file(&meta_path);
         let _ = fs::remove_dir_all(&bin_dir);
+    }
+
+    #[tokio::test]
+    async fn direct_dns_never_resolves_reserved_invalid_names() {
+        for host in ["invalid", "test.INVALID.", "a.b.invalid"] {
+            let err = lookup_direct_host(host, 80).await.unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+        }
+        let cfg = ProxyConfig {
+            http_proxy: Some("http://localhost:7890".into()),
+            no_proxy: vec!["direct.invalid".into()],
+            ..Default::default()
+        };
+        let err = validate_hop_and_route("http://direct.invalid/", SsrfPolicy::Strict, &cfg)
+            .await
+            .err()
+            .expect("direct DNS must fail");
+        assert!(err.contains("DNS lookup failed"), "{err}");
     }
 
     #[tokio::test]

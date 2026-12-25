@@ -2,7 +2,7 @@
 
 `windows-cmd` carries the Windows CLI changes. The fork's `main` tracks
 `QwinkleTee/fastsh`. The initial base is v1.5.0. Check `fastsh --version`
-for the `+windows-cmd.7` suffix. The upstream self-updater can replace this
+for the `+windows-cmd.8` suffix. The upstream self-updater can replace this
 build with an upstream binary.
 
 ## Examples in cmd.exe
@@ -21,6 +21,11 @@ fastsh.exe batch -- "dir /s /b src\exec.rs" "dir /b /ad src"
   existing directory. It uses the same path checks as `cp`. An existing
   file is never overwritten. Switches, concatenation and device names
   such as `NUL` are unsupported. Use `cp` for POSIX copy behavior.
+- Standalone CLI `del sub\file.txt` removes one regular file. Use single
+  quotes for spaces, as in `del 'sub\old file.txt'`. The CLI validates
+  the literal path before dispatch and uses the guarded `rm --regular-file`
+  mode. Switches, wildcard patterns, multiple operands, directories and
+  links are rejected. Invalid syntax stops the batch before it starts.
 - A standalone CLI `cd` prints the working directory. Directory changes
   in compound shell commands retain upstream behavior.
 - `dir` uses the same filesystem checks and traversal as `ls`. It supports

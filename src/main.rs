@@ -35,7 +35,7 @@ use session::SessionManager;
 use shell::BatchJob;
 
 #[derive(Parser)]
-#[command(name = "fastsh", version = concat!(env!("CARGO_PKG_VERSION"), "+windows-cmd.7"), about = "Fast native Windows 11 command runner & MCP server")]
+#[command(name = "fastsh", version = concat!(env!("CARGO_PKG_VERSION"), "+windows-cmd.8"), about = "Fast native Windows 11 command runner & MCP server")]
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,
@@ -1038,8 +1038,9 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
             } else {
                 cwd.clone()
             };
+            let standalone = windows_cli::standalone(&cmd)?;
             let mut out = shell::run_cli_command_with_root_and_stdin(
-                windows_cli::standalone(&cmd),
+                standalone.as_deref().unwrap_or(&cmd),
                 effective_cwd.as_deref().map(Path::new),
                 resolved_root.as_deref(),
                 timeout_ms,
@@ -1142,8 +1143,8 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
                 anyhow::bail!("no batch jobs provided");
             }
             for job in &mut jobs {
-                if windows_cli::standalone(&job.cmd) != job.cmd {
-                    job.cmd = "pwd".into();
+                if let Some(replacement) = windows_cli::standalone(&job.cmd)? {
+                    job.cmd = replacement;
                 }
             }
             if resolved_root.is_some() {

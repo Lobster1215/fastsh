@@ -176,10 +176,42 @@ pub(super) fn argv(mut args: Vec<OsString>) -> anyhow::Result<Vec<OsString>> {
     Ok(args)
 }
 
-pub(super) fn standalone(cmd: &str) -> &str {
+pub(super) fn standalone(cmd: &str) -> anyhow::Result<Option<String>> {
     if cmd.trim().eq_ignore_ascii_case("cd") {
-        "pwd"
-    } else {
-        cmd
+        return Ok(Some("pwd".into()));
     }
+    let trimmed = cmd.trim_start_matches([' ', '\t']);
+    let (verb, rest) = trimmed.split_once([' ', '\t']).unwrap_or((trimmed, ""));
+    if !verb.eq_ignore_ascii_case("del") {
+        return Ok(None);
+    }
+
+    // Validate before shell expansion. Even a glob with just one match must
+    // not turn into an apparently safe single-file delete.
+    let raw = rest.trim_start_matches([' ', '\t']);
+    let quoted = raw.strip_prefix('\'').and_then(|s| s.strip_suffix('\''));
+    let path = quoted.unwrap_or(raw);
+    let relative = match path.as_bytes() {
+        [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic() => &path[3..],
+        _ => path,
+    };
+    anyhow::ensure!(
+        !path.starts_with(['/', '\\', '-'])
+            && !relative.contains(':')
+            && !path.ends_with(['/', '\\', '.', ' '])
+            && (simple_word(path)
+                || (quoted.is_some() && path.split(' ').all(simple_word))),
+        "del: expected one literal file path without switches or wildcards"
+    );
+    if let Some(opt_out) = std::env::var_os("FASTSH_NO_BUILTIN") {
+        let value = opt_out.to_string_lossy();
+        anyhow::ensure!(
+            !crate::shell::parse_no_builtin_opt_out(&value, "rm")
+                && !crate::shell::parse_no_builtin_opt_out(&value, "del"),
+            "del: guarded file removal is disabled"
+        );
+    }
+    // simple_word excludes quotes and operators. Reuse the guarded unlink
+    // path, including --root, cache invalidation and blocking I/O isolation.
+    Ok(Some(format!("rm --regular-file -- '{path}'")))
 }

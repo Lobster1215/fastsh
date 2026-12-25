@@ -2163,6 +2163,7 @@ impl ShellCommand for GuardedMkdirCommand {
 }
 
 const RM_FLAGS: &[FlagSpec] = &[
+    FlagSpec::flag("regular_file", None, Some("regular-file")),
     FlagSpec::flag("recursive", Some('r'), Some("recursive")),
     FlagSpec::flag("recursive", Some('R'), None),
     FlagSpec::flag("force", Some('f'), Some("force")),
@@ -2185,7 +2186,11 @@ pub(super) fn run_rm_sync(args: &[String], cwd: &Path, ctx: &ExecCtx) -> (i32, S
     let recursive = parsed.has("recursive");
     let force = parsed.has("force");
     let remove_empty_dirs = parsed.has("dir");
+    let regular_file = parsed.has("regular_file");
     let paths = parsed.into_positionals();
+    if regular_file && (recursive || force || remove_empty_dirs || paths.len() != 1) {
+        return (1, String::new(), "rm: --regular-file requires exactly one file and no other flags\n".into());
+    }
     if paths.is_empty() && !force {
         return (1, String::new(), "rm: missing operand\n".to_string());
     }
@@ -2250,6 +2255,9 @@ pub(super) fn run_rm_sync(args: &[String], cwd: &Path, ctx: &ExecCtx) -> (i32, S
             }
         };
         let is_link = is_reparse_or_symlink(&meta);
+        if regular_file && (is_link || !meta.is_file()) {
+            return (1, String::new(), format!("rm: {raw}: expected a regular file\n"));
+        }
         let canon_clean = if is_link {
             clean
                 .parent()
