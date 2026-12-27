@@ -773,6 +773,21 @@ fn preprocess_command_full(cmd: &str) -> String {
             let preview = scan_word_preview(cmd, i);
             path_policy = path_rewrite_policy(&state, Some(preview));
             word_start = Some(i);
+            // A slash followed by a regex escape can look like a Windows
+            // network path. Keep plain search patterns out of shell globbing.
+            if matches!(state.role, CmdRole::Grep { .. })
+                && path_policy.suppress_win()
+                && preview.starts_with("/\\")
+                && preview.contains(['*', '?', '['])
+                && !preview.contains(['\'', '"', '$', '`', '{', '}'])
+                && !preview.bytes().any(is_shell_op_byte)
+            {
+                out.push('\'');
+                out.push_str(preview);
+                out.push('\'');
+                i += preview.len();
+                continue;
+            }
         }
 
         // Inside a word token: check if a shell operator ends the word
@@ -5564,6 +5579,21 @@ fn parts_have_nested_bash_rewrite(parts: &[WordPart]) -> bool {
     })
 }
 
+// glob 0.3.4 computes the root length from a normalized UNC path, then
+// slices the original string. A bare share can gain a trailing separator.
+// Wildcards belong below the share, never in the server or share name.
+pub(super) fn has_unc_root_glob(s: &str) -> bool {
+    use std::path::{Component, Prefix};
+    if !matches!(s.as_bytes(), [b'/' | b'\\', b'/' | b'\\', ..]) {
+        return false;
+    }
+    let Some(Component::Prefix(prefix)) = Path::new(s).components().next() else {
+        return false;
+    };
+    matches!(prefix.kind(), Prefix::UNC(..))
+        && prefix.as_os_str().to_str().is_some_and(|root| root.contains(['*', '?', '[']))
+}
+
 fn text_has_dot_glob(s: &str) -> bool {
     s.split(['/', '\\']).any(|seg| {
         seg.starts_with('.') && seg.chars().any(|c| matches!(c, '?' | '*' | '['))
@@ -5572,7 +5602,7 @@ fn text_has_dot_glob(s: &str) -> bool {
 
 fn word_needs_bash_eval(w: &parser::Word) -> bool {
     w.parts().iter().any(|p| match p {
-        WordPart::Text(s) => text_has_dot_glob(s),
+        WordPart::Text(s) => text_has_dot_glob(s) || has_unc_root_glob(s),
         WordPart::Quoted(inner) => parts_contain_expansion(inner),
         WordPart::Command(sub) => {
             is_param_subst_list(sub).is_some()
@@ -5870,6 +5900,16 @@ pub(super) fn literal_simple_command(list: &SequentialList) -> Option<(String, V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unc_globs_distinguish_share_names_from_file_patterns() {
+        assert!(has_unc_root_glob(r"/\s*7\D"));
+        assert!(has_unc_root_glob(r"\\server\sh?re"));
+        assert!(has_unc_root_glob("//bad*/共享"));
+        assert!(!has_unc_root_glob(r"\\server\share\*.txt"));
+        assert!(!has_unc_root_glob("//server/共享/[ab]*"));
+        assert!(!has_unc_root_glob(r"C:\dir\*.txt"));
+    }
 
     #[test]
     fn preprocess_command_cow_borrows_when_no_rewrite_trigger() {

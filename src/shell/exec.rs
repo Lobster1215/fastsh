@@ -1584,6 +1584,9 @@ fn glob_expand_blocking(
     options: ShellOptions,
     root: Option<&Path>,
 ) -> Result<Vec<OsString>, String> {
+    if super::preprocess::has_unc_root_glob(&current_text) {
+        return Err("glob: wildcards in a UNC server or share name are not supported".into());
+    }
     let is_abs = Path::new(&current_text).is_absolute();
     let pattern_text = if !options.contains(ShellOptions::GLOBSTAR) && current_text.contains("**") {
         let mut res = current_text.clone();

@@ -425,3 +425,19 @@ fn del_only_removes_one_literal_file_inside_root() {
     }
     fs::remove_dir_all(base).unwrap();
 }
+
+#[test]
+fn slash_regex_does_not_expand_as_a_windows_share() {
+    let pattern = r"echo 'value/  7X' | rg -e /\s*7\D";
+    let quoted = ok(&["run", "--quiet", "--", r"echo 'value/  7X' | rg -e '/\s*7\D'"]);
+    assert!(quoted.contains("value/  7X"));
+    assert_eq!(ok(&["run", "--quiet", "--", pattern]), quoted);
+    let batch = ok(&["batch", "--", pattern, r"echo 'line/  7X' | grep /\s*7\D", "echo done"]);
+    assert!(batch.lines().any(|line| line.ends_with("value/  7X")));
+    assert!(batch.lines().any(|line| line.ends_with("line/  7X")));
+    assert!(batch.contains("3 jobs") && !batch.contains("panicked"));
+    let out = run(&["run", "--quiet", "--", "echo //bad*/share"]);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("UNC") && !err.contains("panicked"), "{err}");
+}
