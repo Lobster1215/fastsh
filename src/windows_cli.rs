@@ -182,6 +182,17 @@ pub(super) fn standalone(cmd: &str) -> anyhow::Result<Option<String>> {
     }
     let trimmed = cmd.trim_start_matches([' ', '\t']);
     let (verb, rest) = trimmed.split_once([' ', '\t']).unwrap_or((trimmed, ""));
+    // Keep CLI file commands on the guarded built-ins. The upstream planner
+    // still handles shell scripts and MCP calls in their original dialect.
+    let alias = match verb.to_ascii_lowercase().as_str() {
+        "type" if !rest.trim_start().starts_with('-') && !rest.is_empty() => "cat",
+        "dir" => "cmd-dir",
+        "copy" => "cmd-copy",
+        _ => "",
+    };
+    if !alias.is_empty() {
+        return Ok(Some(format!("{alias} {rest}")));
+    }
     if !verb.eq_ignore_ascii_case("del") {
         return Ok(None);
     }

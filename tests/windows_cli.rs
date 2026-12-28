@@ -348,6 +348,8 @@ fn copy_creates_binary_files_without_overwriting_or_escaping_root() {
     for cmd in [
         "copy src.bin dst.bin",
         "copy /y src.bin dst.bin",
+        "copy src*.bin leak.bin",
+        r"copy src.bin absent\leak.bin",
         "copy src.bin ../escape.bin",
         "copy ../outside.bin leak.bin",
         "copy missing.bin leak.bin",
@@ -361,6 +363,7 @@ fn copy_creates_binary_files_without_overwriting_or_escaping_root() {
     }
     assert_eq!(fs::read(root.join("dst.bin")).unwrap(), b"keep");
     assert!(!root.join("leak.bin").exists());
+    assert!(!root.join("absentleak.bin").exists());
     assert!(!base.join("escape.bin").exists());
     assert!(!root.join("sub/dst.bin").exists());
     let cp = invoke(&["run", "--quiet", "--", "cp src.bin dst.bin"]);
@@ -440,4 +443,30 @@ fn slash_regex_does_not_expand_as_a_windows_share() {
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("UNC") && !err.contains("panicked"), "{err}");
+}
+
+#[test]
+fn cmd_stdin_and_failure_status() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fastsh"))
+        .args(["run", "--quiet", "--stdin", "--", "cat | head -1"])
+        .env("FASTSH_NO_METRICS", "1")
+        .env_remove("FASTSH_ROOT")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all("中文 input\nnext\n".as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "中文 input");
+
+    let missing = "missing-cmd-compat.zz";
+    let ls = run(&["run", "--quiet", "--", &format!("ls {missing}")]);
+    assert_eq!(ls.status.code(), Some(2), "{ls:?}");
+    let batch = run(&["batch", "--", "dir /b missing-cmd-compat.zz", "echo still-ran"]);
+    assert_eq!(batch.status.code(), Some(1), "{batch:?}");
+    let text = String::from_utf8_lossy(&batch.stdout);
+    assert!(text.contains("still-ran") && text.contains("[1] dir /b missing-cmd-compat.zz"));
 }

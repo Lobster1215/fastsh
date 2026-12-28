@@ -2,7 +2,7 @@
 
 `windows-cmd` carries the Windows CLI changes. The fork's `main` tracks
 `QwinkleTee/fastsh`. The initial base is v1.5.0. Check `fastsh --version`
-for the `+windows-cmd.9` suffix. The upstream self-updater can replace this
+for the `+windows-cmd.10` suffix. The upstream self-updater can replace this
 build with an upstream binary.
 
 ## Examples in cmd.exe
@@ -61,8 +61,8 @@ fastsh.exe batch -- "dir /s /b src\exec.rs" "dir /b /ad src"
 Fetch both remotes. Compare the newest stable upstream release with
 `windows-cmd`. Inspect the changes, especially dependencies, build scripts
 and workflows. Use an isolated checkout to merge the release tag into the
-maintenance branch. Never rewrite history. Stop on conflicts or failing
-checks. Keep `main` free of fork-specific changes and fast-forward it only.
+maintenance branch. Never rewrite history. Prefer the stable upstream implementation
+and adapt CMD behavior on top of its checks. Stop on unresolved conflicts or failing checks. Keep `main` free of fork-specific changes and fast-forward it only.
 
 Run these checks on Windows with the pinned Rust toolchain.
 
@@ -74,5 +74,5 @@ cargo build --release --locked
 .\target\release\fastsh.exe doctor
 ```
 
-Publish only to the fork after verification. Keep the installed executable
-unchanged until a deployment is requested. Never push to the upstream repository.
+Publish only to the fork after verification. For authorized maintenance, verify the published
+tree and back up the installed executable before deploying. Never push to the upstream repository.
