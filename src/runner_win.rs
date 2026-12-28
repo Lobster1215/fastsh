@@ -1902,12 +1902,14 @@ fn build_command_line(program: &Path, args: &[OsString], cwd: &Path) -> Result<V
         for arg in args {
             cmdline.push(' ');
             // Legacy .NET Framework csc loses the parent of a slash-normalized
-            // source path. Restore separators only for absolute C# operands.
+            // source path. Leave switches and response file references intact.
             if is_csc {
                 let path = Path::new(arg);
-                if path.is_absolute()
-                    && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("cs"))
-                {
+                let source = path.is_absolute()
+                    || arg.to_str().is_some_and(|s| {
+                        !s.starts_with(['/', '-', '@']) && s.contains('/')
+                    });
+                if source && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("cs")) {
                     let native = arg.to_string_lossy().replace('/', "\\");
                     append_quoted_arg(&mut cmdline, OsStr::new(&native));
                     continue;
@@ -4696,6 +4698,11 @@ mod tests {
     fn cmd_compat_csc_source_paths_use_native_separators() {
         let args = [
             OsString::from("D:/src/示例 file.CS"),
+            OsString::from("sub/Hello.cs"),
+            OsString::from("../子目录/示例 file.CS"),
+            OsString::from("/recurse:sub/*.cs"),
+            OsString::from("-embed:sub/Hello.cs"),
+            OsString::from("@config/args.cs"),
             OsString::from("/reference:D:/lib/example.dll"),
             OsString::from("//nologo"),
         ];
@@ -4705,6 +4712,10 @@ mod tests {
         };
         let compiler = line(r"C:\tools\CSC.EXE");
         assert!(compiler.contains(r#""D:\src\示例 file.CS""#), "{compiler}");
+        assert!(compiler.contains(r" sub\Hello.cs "), "{compiler}");
+        assert!(compiler.contains(r#""..\子目录\示例 file.CS""#), "{compiler}");
+        assert!(compiler.contains("/recurse:sub/*.cs -embed:sub/Hello.cs @config/args.cs"));
+        assert!(line("other.exe").contains(" sub/Hello.cs "));
         assert!(compiler.contains("/reference:D:/lib/example.dll"));
         assert!(compiler.contains(" /nologo") && !compiler.contains("//nologo"));
         assert!(line("other.exe").contains("D:/src/示例 file.CS"));

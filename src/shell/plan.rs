@@ -9633,6 +9633,40 @@ fn shell_status(code: i32) -> i32 {
     }
 }
 
+// In a pipeline CMD's "find /c /v text" counts nonmatching lines. Passing
+// these two switches to POSIX find would instead walk the C: and V: drives.
+fn count_nonmatching_lines(
+    input: &mut StdinCursor,
+    needle: &str,
+    frame: &mut PlanFrame,
+    sink: &mut OutputBuf,
+) -> Flow {
+    let mut count = 0u64;
+    loop {
+        match input.read_line(b'\n', || frame.is_aborted()) {
+            ReadLineRes::Line { text, .. } => {
+                // The empty search string is CMD's idiom for counting all lines.
+                if needle.is_empty() || !text.contains(needle) {
+                    count += 1;
+                }
+            }
+            ReadLineRes::Eof => break,
+            ReadLineRes::Aborted => {
+                frame.last_status = 124;
+                return Flow::Exit(124);
+            }
+            ReadLineRes::IoErr(e) => {
+                sink.push_stderr(format!("find: {e}\n").as_bytes());
+                frame.last_status = 2;
+                return Flow::Next;
+            }
+        }
+    }
+    sink.push_stdout(format!("{count}\n").as_bytes());
+    frame.last_status = i32::from(count == 0);
+    Flow::Next
+}
+
 fn eval_simple_expanded(
     expanded_args: &[String],
     verbatim: &[bool],
@@ -9671,6 +9705,17 @@ fn eval_simple_expanded(
         true => "",
         false => cmd_name,
     };
+    if special.eq_ignore_ascii_case("find") {
+        if let (Some(input @ StdinCursor::Channel { .. }), [a, b, needle]) =
+            (stdin.as_deref_mut(), rest_args)
+        {
+            let switches = (a.eq_ignore_ascii_case("/c") && b.eq_ignore_ascii_case("/v"))
+                || (a.eq_ignore_ascii_case("/v") && b.eq_ignore_ascii_case("/c"));
+            if switches && !needle.starts_with(['-', '/']) {
+                return Ok(count_nonmatching_lines(input, needle, frame, sink));
+            }
+        }
+    }
     match special {
         "egrep" | "fgrep" => {
             let flag = if special == "egrep" { "-E" } else { "-F" };

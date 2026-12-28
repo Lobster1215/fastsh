@@ -446,6 +446,36 @@ fn slash_regex_does_not_expand_as_a_windows_share() {
 }
 
 #[test]
+fn piped_cmd_find_count_never_walks_drive_letters() {
+    let cwd = env!("CARGO_MANIFEST_DIR");
+    let invoke = |cmd: &str| {
+        Command::new(env!("CARGO_BIN_EXE_fastsh"))
+            .args(["run", "--quiet", "--", cmd])
+            .current_dir(cwd)
+            .env("FASTSH_ROOT", cwd)
+            .env("FASTSH_NO_METRICS", "1")
+            .output()
+            .unwrap()
+    };
+    for (cmd, count, status) in [
+        (r"printf 'one\nomit.me\nomitXme' | find /c /v omit.me", "2", 0),
+        (r"printf '甲\n乙\n' | FIND /V /C 甲", "1", 0),
+        (r"printf 'a\n\nb\n' | find /c /v ''", "3", 0),
+        ("echo abc | find /c /v abc", "0", 1),
+    ] {
+        let out = invoke(cmd);
+        assert_eq!(out.status.code(), Some(status), "{cmd}: {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), count, "{cmd}");
+        assert!(out.stderr.is_empty(), "{cmd}: {out:?}");
+    }
+    let fenced = invoke("echo ok | find /c -name example");
+    assert!(!fenced.status.success());
+    assert!(String::from_utf8_lossy(&fenced.stderr).contains("blocked by --root"));
+    let files = invoke("echo ok | find src -name main.rs");
+    assert!(files.status.success() && String::from_utf8_lossy(&files.stdout).contains("main.rs"));
+}
+
+#[test]
 fn cmd_stdin_and_failure_status() {
     use std::io::Write;
     use std::process::Stdio;
