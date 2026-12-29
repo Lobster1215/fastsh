@@ -430,6 +430,33 @@ fn del_only_removes_one_literal_file_inside_root() {
 }
 
 #[test]
+fn escaped_openers_in_search_patterns_survive_shell_expansion() {
+    let call = r"echo 'call(value' | rg -e call\(";
+    let map = r"echo 'map[key' | rg -n -e missing -e map\[";
+    for (cmd, expected) in [
+        (call, "call(value"),
+        (map, "1:map[key"),
+        (r"echo '列表[甲' | rg 列表\[", "列表[甲"),
+        (r"echo 'call(value' | grep -E call\(", "call(value"),
+        (r"echo 'call(value' | rg -F call\(", "call(value"),
+        (r"echo 'call(value' | rg -e call\( --fixed-strings", "call(value"),
+        (r"echo 'call(value' | grep call\(", "call(value"),
+        (r"echo 'call(value' | rg 'call\('", "call(value"),
+        (r"echo 'abc' | rg a\(b\)c", "abc"),
+        (r"echo 'foo bar' | rg foo\ bar", "foo bar"),
+    ] {
+        assert_eq!(ok(&["run", "--quiet", "--", cmd]).trim(), expected, "{cmd}");
+    }
+    let batch = ok(&["batch", "--", call, map, "echo ready"]);
+    for line in ["call(value", "1:map[key", "ready"] {
+        assert!(batch.lines().any(|s| s == line), "{batch}");
+    }
+    let invalid = run(&["run", "--quiet", "--", "echo abc | rg 'abc('"]);
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("invalid pattern"));
+}
+
+#[test]
 fn slash_regex_does_not_expand_as_a_windows_share() {
     let pattern = r"echo 'value/  7X' | rg -e /\s*7\D";
     let quoted = ok(&["run", "--quiet", "--", r"echo 'value/  7X' | rg -e '/\s*7\D'"]);

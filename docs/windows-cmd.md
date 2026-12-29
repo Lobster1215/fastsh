@@ -2,7 +2,7 @@
 
 `windows-cmd` carries the Windows CLI changes. The fork's `main` tracks
 `QwinkleTee/fastsh`. The initial base is v1.5.0. Check `fastsh --version`
-for the `+windows-cmd.11` suffix. The upstream self-updater can replace this
+for the `+windows-cmd.12` suffix. The upstream self-updater can replace this
 build with an upstream binary.
 
 ## Examples in cmd.exe
@@ -45,6 +45,9 @@ fastsh.exe batch -- "dir /s /b src\exec.rs" "dir /b /ad src"
 - Plain `rg` and `grep` patterns like `/\s*7\D` stay regex arguments
   instead of expanding as Windows network paths. Quote complex patterns
   with single quotes. UNC file globs must put wildcards below the share.
+- In plain `rg` and `grep -E` patterns, `call\(` and `map\[` retain their
+  escapes when shell expansion would produce an invalid regex. Valid shell
+  expressions and fixed-string searches keep their existing behavior.
 - For legacy .NET Framework `csc.exe`, absolute and relative `.cs` source
   paths use Windows separators so the compiler retains the source directory.
   This conversion skips switches and `@response` arguments.

@@ -9374,6 +9374,39 @@ where
     res
 }
 
+// An unquoted CMD pattern such as call\( can lose the escape during shell
+// expansion. Keep valid shell expressions (including a\(b\)c) unchanged.
+// Decide before dispatch so the search and its pipeline run only once.
+fn restore_search_escapes(args: &mut [String], candidates: &[(usize, &str)]) {
+    let Some((name, rest)) = args.split_first() else {
+        return;
+    };
+    let specs = match name.as_str() {
+        "rg" => RG_FLAGS,
+        "grep" => GREP_FLAGS,
+        _ => return,
+    };
+    let Ok(parsed) = PosixArgParser::parse(name, specs, rest, ParseOptions::default()) else {
+        return;
+    };
+    if parsed.has("fixed_strings") || (name == "grep" && !parsed.has("extended_regexp")) {
+        return;
+    }
+    let patterns = parsed.strs("regexp");
+    let matcher = grep_regex::RegexMatcherBuilder::new();
+    for &(index, raw) in candidates {
+        let word = &mut args[index];
+        let pattern = if patterns.is_empty() {
+            parsed.positionals().first() == Some(word)
+        } else {
+            patterns.contains(&word.as_str())
+        };
+        if pattern && matcher.build(word).is_err() && matcher.build(raw).is_ok() {
+            raw.clone_into(word);
+        }
+    }
+}
+
 fn eval_simple(
     cmd: &SimpleCmd,
     frame: &mut PlanFrame,
@@ -9427,6 +9460,7 @@ fn eval_simple(
     let mut roles = WordRoles::default();
     let cmd_words: Vec<String> = cmd_words.iter().flat_map(|w| expand_braces(w)).collect();
     let mut verbatim: Vec<bool> = Vec::new();
+    let mut escaped_patterns = Vec::new();
     for (idx, w) in cmd_words.iter().enumerate() {
         // CMD dir applies its leaf mask at every depth. CMD copy accepts
         // only literal operands, even if a wildcard would match one file.
@@ -9462,6 +9496,15 @@ fn eval_simple(
                 if let (0, Some(program)) = (idx, fields.first_mut()) {
                     expand_percent_names(program, frame);
                 }
+                if !is_path
+                    && matches!(cmd_words[0].as_str(), "rg" | "grep")
+                    && (w.contains(r"\(") || w.contains(r"\["))
+                    && !w.contains(['\'', '"', '$', '\x60', '{', '}', ' ', '\t'])
+                    && fields.len() == 1
+                    && fields[0] != *w
+                {
+                    escaped_patterns.push((expanded_args.len(), w.as_str()));
+                }
                 verbatim.resize(verbatim.len() + fields.len(), w.starts_with('\''));
                 expanded_args.extend(fields);
             }
@@ -9485,6 +9528,10 @@ fn eval_simple(
     if frame.is_aborted() {
         frame.last_status = 130;
         return Ok(Flow::Exit(130));
+    }
+
+    if !escaped_patterns.is_empty() {
+        restore_search_escapes(&mut expanded_args, &escaped_patterns);
     }
 
     // Unified POSIX empty-command path (covers redirect-only `>"$(...)"`, pure assignments
