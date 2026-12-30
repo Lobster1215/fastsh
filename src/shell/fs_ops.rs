@@ -334,7 +334,8 @@ enum TimeOrder {
 #[derive(Default, Clone, Copy)]
 struct LsOpts {
     bare: bool,
-    directories_only: bool,
+    // CMD /ad selects directories, /a-d selects non-directories.
+    match_directory: Option<bool>,
     all: bool,
     almost_all: bool,
     long: bool,
@@ -364,9 +365,9 @@ fn dir_options(args: &[String]) -> Result<(LsOpts, Vec<String>), String> {
     for arg in args {
         match arg.to_ascii_lowercase().as_str() {
             "/a" => opts.almost_all = true,
-            "/ad" | "/a:d" => {
+            flag @ ("/ad" | "/a:d" | "/a-d" | "/a:-d") => {
                 opts.almost_all = true;
-                opts.directories_only = true;
+                opts.match_directory = Some(!flag.contains('-'));
             }
             "/b" => {
                 opts.bare = true;
@@ -420,7 +421,7 @@ fn ls_options(args: &[String]) -> Result<(LsOpts, Vec<String>), String> {
     }
     let opts = LsOpts {
         bare: false,
-        directories_only: false,
+        match_directory: None,
         all: parsed.has("all"),
         almost_all: parsed.has("almost_all"),
         long,
@@ -483,7 +484,7 @@ fn list_targets(
     let mut dirs = Vec::new();
 
     for t in &targets {
-        if dir && (opts.recursive || opts.directories_only || t.contains(['*', '?'])) {
+        if dir && (opts.recursive || opts.match_directory.is_some() || t.contains(['*', '?'])) {
             match filtered_dir_target(t, cwd, ctx) {
                 Ok((base, mask)) => dirs.push((t.clone(), base, mask)),
                 Err(msg) => {
@@ -537,7 +538,7 @@ fn list_targets(
         if dir {
             visited.clear();
         }
-        let filtered = mask.is_some() || opts.directories_only;
+        let filtered = mask.is_some() || opts.match_directory.is_some();
         let start = out.len();
         let err_start = err.len();
         if !filtered && !opts.bare && (!files.is_empty() || idx > 0) {
@@ -613,7 +614,7 @@ fn list_dir_recursive(
             }
         }
     }
-    let filtered = mask.is_some() || opts.directories_only;
+    let filtered = mask.is_some() || opts.match_directory.is_some();
     if !filtered && show_header && !opts.bare {
         out.push_str(&format!("{display}:\n"));
     }
@@ -666,7 +667,7 @@ fn list_dir_recursive(
         ..glob::MatchOptions::new()
     };
     for (name, path, meta, is_sym) in &entries {
-        if (!opts.directories_only || meta.is_dir())
+        if opts.match_directory.is_none_or(|dir| meta.is_dir() == dir)
             && mask.is_none_or(|m| m.matches_with(name, match_options))
         {
             if needs_header {

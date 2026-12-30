@@ -9401,10 +9401,25 @@ fn restore_search_escapes(args: &mut [String], candidates: &[(usize, &str)]) {
         } else {
             patterns.contains(&word.as_str())
         };
-        if pattern && matcher.build(word).is_err() && matcher.build(raw).is_ok() {
-            raw.clone_into(word);
+        if !pattern || unquote_static_literal(raw).as_ref() != Some(word) || matcher.build(word).is_ok() {
+            continue;
+        }
+        if let Some(restored) = unquote_static_word(raw, true) {
+            if restored != *word && matcher.build(&restored).is_ok() {
+                *word = restored;
+            }
         }
     }
+}
+
+fn split_rg_glob(word: &str) -> Option<(&str, &str)> {
+    let (dir, flag) = word.rsplit_once(r"\ ")?;
+    (matches!(flag, "-g" | "--glob")
+        && dir.contains('\\')
+        && !dir.ends_with('\\')
+        && !dir.starts_with(['-', '~'])
+        && !dir.contains([' ', '\t', '\'', '"', '$', '%', '\x60', '*', '?', '[', '{']))
+        .then_some((dir, flag))
 }
 
 fn eval_simple(
@@ -9461,13 +9476,30 @@ fn eval_simple(
     let cmd_words: Vec<String> = cmd_words.iter().flat_map(|w| expand_braces(w)).collect();
     let mut verbatim: Vec<bool> = Vec::new();
     let mut escaped_patterns = Vec::new();
+    let mut rg_glob = false;
     for (idx, w) in cmd_words.iter().enumerate() {
         // CMD dir applies its leaf mask at every depth. CMD copy accepts
         // only literal operands, even if a wildcard would match one file.
         let cmd_path = idx > 0 && matches!(cmd_words[0].as_str(), "cmd-dir" | "cmd-copy");
-        let allow_glob = idx > 0 && !cmd_path;
+        // rg owns its glob operands even when the cwd has a matching file.
+        let allow_glob = idx > 0 && !cmd_path && !rg_glob;
         let before_subst = frame.cmd_subst_count;
+        let rg_options = cmd_words[0] == "rg" && roles.accepts_rg_option();
         let is_path = roles.advance(w);
+        rg_glob = rg_options && matches!(w.as_str(), "-g" | "--glob");
+        // A final Windows separator can consume the space before a glob flag.
+        // Only split plain multi-component directory operands, never patterns,
+        // quoted paths, other option values or arguments after --.
+        if rg_options && is_path && idx + 1 < cmd_words.len() {
+            if let Some((dir, flag)) = split_rg_glob(w) {
+                expanded_args.push(format!("{}/", dir.replace('\\', "/")));
+                expanded_args.push(flag.to_string());
+                verbatim.extend([false, false]);
+                roles.advance(flag);
+                rg_glob = true;
+                continue;
+            }
+        }
         let assigns = declares && idx > 0 && split_scalar_or_indexed_assign(w).is_some();
         let slash_pattern = !is_path
             && matches!(cmd_words[0].as_str(), "rg" | "grep")
@@ -9498,8 +9530,9 @@ fn eval_simple(
                 }
                 if !is_path
                     && matches!(cmd_words[0].as_str(), "rg" | "grep")
-                    && (w.contains(r"\(") || w.contains(r"\["))
-                    && !w.contains(['\'', '"', '$', '\x60', '{', '}', ' ', '\t'])
+                    && w.as_bytes().windows(2).any(|pair| {
+                        pair[0] == b'\\' && b"()[{+*?\\".contains(&pair[1])
+                    })
                     && fields.len() == 1
                     && fields[0] != *w
                 {
@@ -12399,6 +12432,10 @@ impl Drop for SharedStages {
 }
 
 fn unquote_static_literal(w: &str) -> Option<String> {
+    unquote_static_word(w, false)
+}
+
+fn unquote_static_word(w: &str, preserve_regex: bool) -> Option<String> {
     let mut out = String::with_capacity(w.len());
     let mut chars = w.chars();
     let mut in_sq = false;
@@ -12433,6 +12470,10 @@ fn unquote_static_literal(w: &str) -> Option<String> {
             in_dq = true;
         } else if c == '\\' {
             if let Some(n) = chars.next() {
+                // Keep regex escapes, but let the shell own escaped spaces and quotes.
+                if preserve_regex && !matches!(n, ' ' | '\t' | '\'' | '"') {
+                    out.push('\\');
+                }
                 out.push(n);
             }
         } else {

@@ -222,6 +222,34 @@ fn cmd_compat_dir_write_time_is_the_default() {
 }
 
 #[test]
+fn dir_can_list_only_files() {
+    for flag in ["/a-d", "/A:-D"] {
+        let text = ok(&["run", "--quiet", "--", &format!("dir /b {flag} src")]);
+        assert!(text.lines().any(|line| line == "main.rs"), "{text}");
+        assert!(!text.lines().any(|line| line == "shell"), "{text}");
+        let cmd = format!(r"dir /s /b {flag} src\plan.rs");
+        let recursive = ok(&["run", "--quiet", "--", &cmd]);
+        assert!(recursive.trim().ends_with(r"\src\shell\plan.rs"), "{recursive}");
+    }
+}
+
+#[test]
+fn rg_windows_directory_before_glob_keeps_the_flag_separate() {
+    for cmd in [
+        r"rg --files src\shell\ -g plan.rs",
+        r"rg --files src\shell\ --glob plan.rs",
+        r"rg --files src\shell\ -g *.rs",
+        r"rg --files src\shell -g *.rs",
+    ] {
+        let text = ok(&["run", "--quiet", "--", cmd]).replace('\\', "/");
+        assert!(text.lines().any(|l| l == "src/shell/plan.rs"), "{cmd}: {text}");
+    }
+    let cmd = r"rg -l -e restore_search_escapes src\shell\ -g plan.rs";
+    let text = ok(&["run", "--quiet", "--", cmd]).replace('\\', "/");
+    assert_eq!(text.trim(), "src/shell/plan.rs");
+}
+
+#[test]
 fn dir_can_list_only_directories() {
     for flag in ["/ad", "/A:D"] {
         let cmd = format!("dir /b {flag} src");
@@ -427,6 +455,28 @@ fn del_only_removes_one_literal_file_inside_root() {
         assert!(base.join("outside.txt").exists());
     }
     fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn escaped_regex_operators_survive_shell_expansion() {
+    let brace = r"echo 'tag.{key' | rg tag.\{key";
+    let plus = r"echo 'C++' | rg -e missing -e \+\+";
+    let mixed = r"echo '  a = []' | rg -e '^'\s*a\ =\ \[\]";
+    let batch = ok(&["batch", "--", brace, plus, mixed]);
+    for line in ["tag.{key", "C++", "  a = []"] {
+        assert!(batch.lines().any(|s| s == line), "{batch}");
+    }
+    for (cmd, expected) in [
+        (r"echo 'test {' | grep -E t.*\{", "test {"),
+        (r"echo 'a+b' | rg -F a\+b", "a+b"),
+        (r"echo 'aaab' | rg a\+b", "aaab"),
+        (r"echo 'a+b' | rg 'a\+b'", "a+b"),
+        (r"echo '字?' | rg \?", "字?"),
+        (r"echo 'a*b' | rg \*", "a*b"),
+        (r"echo 'src\lib\main' | rg -e ignore -e src\\lib\\main", r"src\lib\main"),
+    ] {
+        assert_eq!(ok(&["run", "--quiet", "--", cmd]).trim(), expected, "{cmd}");
+    }
 }
 
 #[test]

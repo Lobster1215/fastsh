@@ -105,6 +105,12 @@ impl Default for LexState {
 pub(super) struct WordRoles(LexState);
 
 impl WordRoles {
+    pub(super) fn accepts_rg_option(&self) -> bool {
+        matches!(self.0.role, CmdRole::Grep {
+            is_rg: true, next_arg: GrepNextArg::None, end_of_opts: false, ..
+        })
+    }
+
     /// Moves past `raw_word`. Returns whether that word may name a path.
     pub(super) fn advance(&mut self, raw_word: &str) -> bool {
         let policy = path_rewrite_policy(&self.0, Some(raw_word));
