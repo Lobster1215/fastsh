@@ -308,7 +308,24 @@ fn dir_respects_root() {
 }
 
 #[test]
-fn dir_orders_by_write_time_without_reversing_ties() {
+fn dir_name_order_applies_to_recursive_masks() {
+    let text = ok(&["run", "--quiet", "--", r"dir /s /b /o-n src\p*.rs"]);
+    let names: Vec<_> = text.lines()
+        .filter_map(|line| {
+            let path = std::path::Path::new(line);
+            if path.parent()?.ends_with("shell") {
+                path.file_name()?.to_str()
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert!(names.contains(&"plan.rs") && names.contains(&"preprocess.rs"));
+    assert!(names.windows(2).all(|pair| pair[0].to_ascii_lowercase() >= pair[1].to_ascii_lowercase()));
+}
+
+#[test]
+fn dir_orders_by_name_and_write_time() {
     use std::{
         fs,
         time::{Duration, UNIX_EPOCH},
@@ -323,7 +340,19 @@ fn dir_orders_by_write_time_without_reversing_ties() {
     }
     let oldest = ["z.txt", "a.txt", "b.txt", "c.txt"];
     let newest = ["b.txt", "c.txt", "a.txt", "z.txt"];
+    let by_name = ["a.txt", "b.txt", "c.txt", "z.txt"];
+    let descending = ["z.txt", "c.txt", "b.txt", "a.txt"];
     for (cmd, expected) in [
+        ("dir /b /o-n", descending),
+        ("dir /B /O:-N /a:-d *.txt | cat", descending),
+        ("dir /b /on", by_name),
+        ("dir /b /O:N *.txt", by_name),
+        ("dir /b /o-n /od", descending),
+        ("dir /b /on /o-d", by_name),
+        ("dir /b /od /o-n", ["z.txt", "a.txt", "c.txt", "b.txt"]),
+        ("dir /b /o-d /o-n", ["c.txt", "b.txt", "a.txt", "z.txt"]),
+        ("dir /b /o-n /on", descending),
+        ("ls -r", descending),
         ("dir /b /od", oldest),
         ("dir /O:D /b /t:w *.txt", oldest),
         ("dir /b /o-d", newest),

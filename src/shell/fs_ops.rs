@@ -344,6 +344,8 @@ struct LsOpts {
     reverse: bool,
     sort_size: bool,
     time_order: Option<TimeOrder>,
+    // An explicit CMD name key is primary or breaks ties after a time key.
+    dir_name_descending: Option<bool>,
     dir_only: bool,
     classify: bool,
     slash: bool,
@@ -374,8 +376,19 @@ fn dir_options(args: &[String]) -> Result<(LsOpts, Vec<String>), String> {
                 opts.long = false;
             }
             "/s" => opts.recursive = true,
-            "/od" | "/o:d" => opts.time_order = Some(TimeOrder::OldestFirst),
-            "/o-d" | "/o:-d" => opts.time_order = Some(TimeOrder::NewestFirst),
+            flag @ ("/on" | "/o:n" | "/o-n" | "/o:-n") => {
+                opts.dir_name_descending.get_or_insert(flag.contains('-'));
+            }
+            flag @ ("/od" | "/o:d" | "/o-d" | "/o:-d") => {
+                // CMD applies sort keys left to right. Names are already unique.
+                if opts.dir_name_descending.is_none() && opts.time_order.is_none() {
+                    opts.time_order = Some(if flag.contains('-') {
+                        TimeOrder::NewestFirst
+                    } else {
+                        TimeOrder::OldestFirst
+                    });
+                }
+            }
             "/t:w" | "/tw" => {} // Long listings already use the last write time.
             "/-c" => {} // Long listings already use ungrouped byte counts.
             s if s.starts_with('/') && !s[1..].contains(['/', '\\']) => {
@@ -430,6 +443,7 @@ fn ls_options(args: &[String]) -> Result<(LsOpts, Vec<String>), String> {
         reverse: parsed.has("reverse"),
         sort_size: parsed.has("sort_size"),
         time_order: parsed.has("sort_time").then_some(TimeOrder::NewestFirst),
+        dir_name_descending: None,
         dir_only: parsed.has("dir_only"),
         classify: style == Some("classify"),
         slash: matches!(style, Some("slash" | "file-type")) || style.is_none() && !parsed.has("dir_only"),
@@ -724,19 +738,29 @@ pub(super) fn cmp_ascii_ci(a: &str, b: &str) -> std::cmp::Ordering {
 
 fn sort_ls_entries(entries: &mut [LsEntry], opts: LsOpts) {
     entries.sort_by(|a, b| {
+        let by_name = || {
+            if opts.dir_name_descending == Some(true) {
+                cmp_ascii_ci(&b.0, &a.0)
+            } else {
+                cmp_ascii_ci(&a.0, &b.0)
+            }
+        };
         let ord = if opts.sort_size {
             b.2.len().cmp(&a.2.len()).then_with(|| a.0.cmp(&b.0))
         } else if let Some(order) = opts.time_order {
             let ta = a.2.modified().unwrap_or(UNIX_EPOCH);
             let tb = b.2.modified().unwrap_or(UNIX_EPOCH);
-            // CMD reverses only the timestamp comparison, keeping names ordered on ties.
+            // Without a second key retain the existing tie order for both dir and ls.
             match order {
                 TimeOrder::OldestFirst => ta.cmp(&tb),
                 TimeOrder::NewestFirst => tb.cmp(&ta),
             }
-            .then_with(|| a.0.cmp(&b.0))
+            .then_with(|| match opts.dir_name_descending {
+                Some(_) => by_name(),
+                None => a.0.cmp(&b.0),
+            })
         } else {
-            cmp_ascii_ci(&a.0, &b.0)
+            by_name()
         };
         if opts.reverse { ord.reverse() } else { ord }
     });
