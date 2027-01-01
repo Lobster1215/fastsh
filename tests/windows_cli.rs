@@ -234,6 +234,27 @@ fn dir_can_list_only_files() {
 }
 
 #[test]
+fn rg_windows_directory_before_numeric_options() {
+    let search = r"rg -n -e restore_search_escapes";
+    for option in [
+        "-m 1", "--max-count 1", "-A 1", "--after-context 1", "-B 1",
+        "--before-context 1", "-C 1", "--context 1", "-M 200",
+        "--max-columns 200", "--max-depth 2",
+    ] {
+        let plain = format!(r"{search} src\shell {option} -g plan.rs");
+        let trailing = format!(r"{search} src\shell\ {option} -g plan.rs");
+        let expected = ok(&["run", "--quiet", "--", &plain]);
+        assert!(expected.contains("restore_search_escapes"), "{plain}");
+        assert_eq!(ok(&["run", "--quiet", "--", &trailing]), expected, "{trailing}");
+    }
+    let first = format!(r"{search} src\shell\ -m 1 -g plan.rs");
+    let second = r"rg --files src\shell\ --max-depth 1 -g plan.rs";
+    let batch = ok(&["batch", "--", &first, second]);
+    assert!(batch.lines().any(|s| s.replace('\\', "/") == "src/shell/plan.rs"));
+    assert!(batch.lines().any(|s| s.contains("fn restore_search_escapes")));
+}
+
+#[test]
 fn rg_windows_directory_before_glob_keeps_the_flag_separate() {
     for cmd in [
         r"rg --files src\shell\ -g plan.rs",

@@ -9412,10 +9412,21 @@ fn restore_search_escapes(args: &mut [String], candidates: &[(usize, &str)]) {
     }
 }
 
-fn split_rg_glob(word: &str) -> Option<(&str, &str)> {
+fn split_rg_path_option<'a>(word: &'a str, next: &str) -> Option<(&'a str, &'a str)> {
     let (dir, flag) = word.rsplit_once(r"\ ")?;
-    (matches!(flag, "-g" | "--glob")
-        && dir.contains('\\')
+    // Only recover a numeric option with a plain decimal operand. Leave
+    // escaped spaces before other text and dynamic arguments to the shell.
+    match flag {
+        "-g" | "--glob" => {}
+        "-m" | "--max-count" | "--max-depth" | "-M" | "--max-columns"
+        | "-A" | "--after-context" | "-B" | "--before-context" | "-C" | "--context" => {
+            if next.is_empty() || !next.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    (dir.contains('\\')
         && !dir.ends_with('\\')
         && !dir.starts_with(['-', '~'])
         && !dir.contains([' ', '\t', '\'', '"', '$', '%', '\x60', '*', '?', '[', '{']))
@@ -9487,16 +9498,16 @@ fn eval_simple(
         let rg_options = cmd_words[0] == "rg" && roles.accepts_rg_option();
         let is_path = roles.advance(w);
         rg_glob = rg_options && matches!(w.as_str(), "-g" | "--glob");
-        // A final Windows separator can consume the space before a glob flag.
+        // A final Windows separator can consume the space before an rg option.
         // Only split plain multi-component directory operands, never patterns,
         // quoted paths, other option values or arguments after --.
         if rg_options && is_path && idx + 1 < cmd_words.len() {
-            if let Some((dir, flag)) = split_rg_glob(w) {
+            if let Some((dir, flag)) = split_rg_path_option(w, &cmd_words[idx + 1]) {
                 expanded_args.push(format!("{}/", dir.replace('\\', "/")));
                 expanded_args.push(flag.to_string());
                 verbatim.extend([false, false]);
                 roles.advance(flag);
-                rg_glob = true;
+                rg_glob = matches!(flag, "-g" | "--glob");
                 continue;
             }
         }
@@ -13013,6 +13024,23 @@ pub(crate) fn run_plan_in_session(
 #[cfg(test)]
 mod tests {
     use crate::shell::run_command;
+
+    #[test]
+    fn rg_path_option_preserves_ambiguous_words() {
+        for (word, next) in [
+            (r"src\shell\ -m", ""),
+            (r"src\shell\ -m", "file.txt"),
+            (r"src\shell\ -m", "$limit"),
+            (r"src\shell\ -m", "-1"),
+            (r"src\shell\ -e", "1"),
+            (r"src\shell\ -unknown", "1"),
+            (r"src\my\ folder\ -m", "1"),
+            (r"'src\my folder\ -m'", "1"),
+            (r"data\ -m", "1"),
+        ] {
+            assert_eq!(super::split_rg_path_option(word, next), None, "{word}: {next}");
+        }
+    }
 
     /// A fresh folder whose name has two spaces, like many Windows home folders.
     fn spaced_dir(tag: &str) -> std::path::PathBuf {

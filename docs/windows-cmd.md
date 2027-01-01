@@ -2,7 +2,7 @@
 
 `windows-cmd` carries the Windows CLI changes. The fork's `main` tracks
 `QwinkleTee/fastsh`. The initial base is v1.5.0. Check `fastsh --version`
-for the `+windows-cmd.14` suffix. The upstream self-updater can replace this
+for the `+windows-cmd.15` suffix. The upstream self-updater can replace this
 build with an upstream binary.
 
 ## Examples in cmd.exe
@@ -55,7 +55,10 @@ fastsh.exe batch -- "dir /s /b src\exec.rs" "dir /b /ad src"
   produce an invalid regex. Valid expressions and fixed strings are unchanged.
 - `rg` handles its own `-g` and `--glob` wildcards. A trailing separator in
   an unquoted Windows directory such as `rg --files src\shell\ -g *.rs`
-  stays separate from the glob flag. Quote paths containing spaces.
+  stays separate from the glob flag. The same applies before `-m`, `-M`,
+  `-A`, `-B`, `-C`, their long forms and `--max-depth` when the next word
+  is a decimal number. For example, `rg -e fn src\shell\ -m 1` limits
+  matches per file. Quote paths containing spaces.
 - For legacy .NET Framework `csc.exe`, absolute and relative `.cs` source
   paths use Windows separators so the compiler retains the source directory.
   This conversion skips switches and `@response` arguments.
